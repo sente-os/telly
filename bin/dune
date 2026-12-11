@@ -1,0 +1,15 @@
+(executable
+ (name telly)
+ (libraries
+  guitype
+  channels
+  stream
+  eio
+  eio_main
+  eio.unix
+  mtime
+  ptime
+  ptime.clock.os
+  unix)
+ (preprocess
+  (pps ppx_guitype)))

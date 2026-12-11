@@ -1,0 +1,304 @@
+(* What is on, channel by channel and hour by hour. *)
+
+open Guitype
+module R = Reactive
+module Playlist = Channels.Playlist
+module Schedule = Channels.Schedule
+
+type cell = { channel : Playlist.channel; program : Schedule.program }
+type press = Cell of cell | Channel of Playlist.channel
+
+(* In the font's size. *)
+let names = 12.
+let hour = 12.
+let row = 2.75
+let red : Drawing.color = Rgb (Color.rgb ~red:0xd0 ~green:0x2c ~blue:0x2c)
+let same_channel = Channel_list.same
+
+let same_cell a b =
+  same_channel a.channel b.channel
+  && Ptime.equal a.program.start b.program.start
+
+(* Where a time is, at the right of the names. *)
+let x_of ~em ~from t =
+  let seconds = Ptime.Span.to_float_s (Ptime.diff t from) in
+  Float.round (em *. (names +. (seconds /. 3600. *. hour)))
+
+let muted : Drawing.color = Mixed (Document_text, Document, 0.4)
+let line : Drawing.color = Mixed (Document, Document_text, 0.18)
+
+let upright x ~top ~bottom color ~width : 'a Drawing.t =
+  Drawing.stroke color ~width
+    [ Drawing.Move_to { x; y = top }; Line_to { x; y = bottom } ]
+
+(* The half hours that are seen. *)
+let half_hours ~em ~from ~width =
+  List.init
+    (Float.to_int (width /. (em *. hour /. 2.)) + 1)
+    (fun i -> Clock.later from (i * Clock.half_hour))
+
+let draw_hours ~from ~now ({ em; width; height; _ } : Drawing.size) =
+  let y = height /. 2. in
+  List.concat_map
+    (fun t ->
+      let x = x_of ~em ~from t in
+      [
+        upright x ~top:(height *. 0.6) ~bottom:height
+          (Mixed (Panel, Panel_text, 0.4))
+          ~width:1.;
+        Drawing.text Panel_text ~size:(em *. 0.9)
+          { x = x +. (em *. 0.4); y }
+          (Clock.time t);
+      ])
+    (half_hours ~em ~from ~width)
+  @
+  let x = x_of ~em ~from now in
+  if Float.compare x (em *. names) < 0 then []
+  else
+    [
+      Drawing.fill red
+        (Drawing.polygon
+           [
+             { x = x -. (em *. 0.4); y = height -. (em *. 0.5) };
+             { x = x +. (em *. 0.4); y = height -. (em *. 0.5) };
+             { x; y = height };
+           ]);
+    ]
+
+let draw_cell ~em ~from ~now ~chosen ~width ~top cell =
+  let { program = { start; stop; title; _ }; _ } = cell in
+  let left = Float.max (em *. names) (x_of ~em ~from start)
+  and right = Float.min (width +. 1.) (x_of ~em ~from stop -. 2.) in
+  let frame : Drawing.rect =
+    { left; top = top +. 1.; right; bottom = top +. (em *. row) -. 2. }
+  in
+  let is_on =
+    (not (Ptime.is_later start ~than:now)) && Ptime.is_later stop ~than:now
+  in
+  let chosen = Option.fold ~none:false ~some:(same_cell cell) chosen in
+  let under : Drawing.color =
+    if chosen then Selected
+    else Mixed (Document, Document_text, if is_on then 0.16 else 0.06)
+  and ink : Drawing.color = if chosen then Selected_text else Document_text in
+  let inside = em *. 0.5 in
+  let within = right -. left -. (2. *. inside) in
+  let x = left +. inside in
+  Drawing.fill under (Drawing.rounded ~radius:(em *. 0.2) frame)
+  :: Drawing.area frame (Cell cell)
+  ::
+  (if Float.compare within (em *. 1.5) < 0 then []
+   else
+     let time = Clock.time start ^ " \u{2013} " ^ Clock.time stop in
+     let size = em *. 0.85 in
+     let has_time = Float.compare (Drawing.text_width ~size time) within <= 0 in
+     Drawing.text ~within ink ~size:em
+       { x; y = (top +. (em *. row *. if has_time then 0.33 else 0.5)) }
+       title
+     ::
+     (if has_time then
+        [
+          Drawing.text
+            (Mixed (ink, under, 0.4))
+            ~size
+            { x; y = top +. (em *. row *. 0.71) }
+            time;
+        ]
+      else []))
+
+let draw ~rows ~schedule ~from ~now ~chosen ~watched
+    ({ em; width; seen; _ } : Drawing.size) =
+  let tall = em *. row in
+  let seen = seen () in
+  let first = Int.max 0 (Float.to_int (seen.top /. tall) - 6) in
+  let last =
+    Int.min
+      (Array.length rows - 1)
+      (Float.to_int (Float.max 0. seen.bottom /. tall) + 6)
+  in
+  let until =
+    Clock.later from (Float.to_int (((width /. em) -. names) /. hour *. 3600.))
+  in
+  let drawn i =
+    let channel : Playlist.channel = rows.(i) in
+    let top = Float.of_int i *. tall in
+    let cells =
+      List.filter
+        (fun (p : Schedule.program) ->
+          Ptime.is_later p.stop ~than:from
+          && Ptime.is_earlier p.start ~than:until)
+        (Array.to_list (Schedule.programs schedule channel))
+    in
+    let is_watched =
+      Option.fold ~none:false ~some:(same_channel channel) watched
+    in
+    Drawing.text ~bold:is_watched
+      ~within:(em *. (names -. 1.2))
+      Document_text ~size:em
+      { x = em *. 0.6; y = top +. (tall /. 2.) }
+      channel.name
+    :: Drawing.area
+         { left = 0.; top; right = em *. names; bottom = top +. tall }
+         (Channel channel)
+    :: List.concat_map
+         (fun program ->
+           draw_cell ~em ~from ~now ~chosen ~width ~top { channel; program })
+         cells
+  in
+  let top = Float.of_int first *. tall
+  and bottom = Float.of_int (last + 1) *. tall in
+  let at_now = x_of ~em ~from now in
+  List.filter_map
+    (fun t ->
+      let x = x_of ~em ~from t in
+      if Float.compare x ((em *. names) +. 1.) < 0 then None
+      else Some (upright x ~top ~bottom line ~width:1.))
+    (half_hours ~em ~from ~width)
+  @ List.concat_map drawn
+      (List.init (Int.max 0 (last - first + 1)) (fun i -> first + i))
+  @
+  if Float.compare at_now (em *. names) < 0 then []
+  else [ upright at_now ~top ~bottom (Faded (red, 0.6)) ~width:1. ]
+
+let detail_lines = 3
+
+let draw_detail ~chosen ({ em; width; _ } : Drawing.size) =
+  match chosen with
+  | None ->
+      [
+        Drawing.text
+          (Mixed (Panel_text, Panel, 0.4))
+          ~size:em
+          { x = 0.; y = em *. 0.7 }
+          "Click a program to read about it, or double-click to watch its \
+           channel.";
+      ]
+  | Some { channel; program = { start; stop; title; description } } ->
+      let when_ =
+        Printf.sprintf "%s, %s %s \u{2013} %s" channel.name (Clock.day start)
+          (Clock.time start) (Clock.time stop)
+      in
+      Drawing.text ~bold:true ~within:width Panel_text ~size:em
+        { x = 0.; y = em *. 0.7 }
+        title
+      :: Drawing.text ~within:width
+           (Mixed (Panel_text, Panel, 0.4))
+           ~size:em
+           { x = 0.; y = em *. 2.1 }
+           when_
+      :: List.mapi
+           (fun i line ->
+             Drawing.text ~within:width Panel_text ~size:em
+               { x = 0.; y = em *. (3.6 +. (1.35 *. Float.of_int i)) }
+               line)
+           (List.filteri
+              (fun i _ -> i < detail_lines)
+              (Text.lines ~within:width ~size:em
+                 (String.map
+                    (function '\n' | '\r' | '\t' -> ' ' | c -> c)
+                    description)))
+
+(* In half hours, as far as a schedule is kept. *)
+let earliest = -12
+let latest = 92
+
+let window ~channels ~schedule ~now ~is_reading ~watched ~name ~on_watch ~close
+    () =
+  let shift, set_shift = R.create_signal ~equals:Int.equal 0 in
+  let chosen, set_chosen = R.create_signal None in
+  let from () =
+    Clock.later (Clock.floor (R.get now)) (R.get shift * Clock.half_hour)
+  in
+  let move by =
+    R.update set_shift (fun at -> Int.max earliest (Int.min latest (at + by)))
+  in
+  let rows =
+    R.create_memo ~equals:( == ) (fun () ->
+        let schedule = R.get schedule in
+        Array.of_list
+          (List.filter
+             (fun c -> Array.length (Schedule.programs schedule c) > 0)
+             (R.get channels)))
+  in
+  let none () = Array.length (R.get rows) = 0 in
+  let watch = function
+    | Cell { channel; _ } | Channel channel -> on_watch channel
+  in
+  let press = function
+    | Cell cell -> R.set set_chosen (Some cell)
+    | Channel _ -> ()
+  in
+  let on_key : Canvas.key -> unit = function
+    | Left -> move (-1)
+    | Right -> move 1
+    | Home -> R.set set_shift 0
+    | Enter -> Option.iter (fun cell -> on_watch cell.channel) (R.get chosen)
+    | Up | Down | Page_up | Page_down | End | Backspace | Delete | Typed _
+    | Command _ ->
+        ()
+  in
+  let grid () =
+    Canvas.make ~width:(Const 40.)
+      ~height:
+        (Derived
+           (fun () ->
+             let count = Array.length (R.get rows) in
+             fun _size -> Float.of_int count *. row))
+      ~draw:
+        (Derived
+           (fun () ->
+             draw ~rows:(R.get rows) ~schedule:(R.get schedule) ~from:(from ())
+               ~now:(R.get now) ~chosen:(R.get chosen) ~watched:(R.get watched)))
+      ~on_press:press ~on_double_press:watch ~on_key ()
+  in
+  let empty () =
+    if is_reading () then "Fetching the schedule…"
+    else if String.equal (name ()) "All channels" then
+      "Choose a group, and what is on its channels is here."
+    else "No schedule has these channels."
+  in
+  <Window
+    title=("Guide \u{2013} " ^ name ())
+    size=(80., 40.)
+    margin=No_spacing
+    shortcuts=[ (Window.Escape, close) ]
+    on_close=close>
+    <Column spacing=No_spacing>
+      <Column margin=Small>
+        <Row spacing=Small>
+          <Button on_click=(fun () -> move (-4))>"Earlier"</Button>
+          <Button on_click=(fun () -> R.set set_shift 0)>"Now"</Button>
+          <Button on_click=(fun () -> move 4)>"Later"</Button>
+          <Label>(Clock.day (from ()))</Label>
+          <Glue />
+        </Row>
+      </Column>
+      <Canvas
+        width=40.
+        height=(fun _size -> 1.8)
+        grows=Canvas.Wide
+        draw=(draw_hours ~from:(from ()) ~now:(R.get now))
+      />
+      <Separator />
+      <Show when_=(not (none ()))>
+        (fun () ->
+          let grid = grid () in
+          View.focus grid;
+          <Scroll document=true margin=No_spacing border=false>grid</Scroll>)
+      </Show>
+      <Show when_=(none ())>
+        (fun () ->
+          <Column margin=Window_spacing>
+            <Paragraph>(empty ())</Paragraph> <Glue />
+          </Column>)
+      </Show>
+      <Separator />
+      <Column margin=Small>
+        <Canvas
+          width=40.
+          height=(fun _size -> 7.2)
+          grows=Canvas.Wide
+          draw=(draw_detail ~chosen:(R.get chosen))
+        />
+      </Column>
+    </Column>
+  </Window>

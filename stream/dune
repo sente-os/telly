@@ -1,0 +1,44 @@
+(library
+ (name stream)
+ (libraries channels eio eio.unix mtime unix)
+ (foreign_archives stream_toolkit)
+ (c_library_flags
+  (:include link_flags.sexp)))
+
+(foreign_library
+ (archive_name stream_toolkit)
+ (enabled_if
+  (= %{system} beos))
+ (language cxx)
+ (names stream_stubs)
+ (flags
+  (:standard
+   -std=c++17
+   -O2
+   -Wall
+   -I/boot/system/develop/headers/private/shared
+   -I/boot/system/develop/headers/private/media/experimental))
+ (extra_deps feed.h line.h session.h))
+
+(foreign_library
+ (archive_name stream_toolkit)
+ (enabled_if
+  (<> %{system} beos))
+ (language c)
+ (names elsewhere_stubs))
+
+(rule
+ (enabled_if
+  (= %{system} beos))
+ (action
+  (with-stdout-to
+   link_flags.sexp
+   (echo "(-lmedia -lcurl -lcrypto -lbe -lstdc++)"))))
+
+(rule
+ (enabled_if
+  (<> %{system} beos))
+ (action
+  (with-stdout-to
+   link_flags.sexp
+   (echo "()"))))

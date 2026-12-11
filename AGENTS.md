@@ -1,0 +1,37 @@
+# AGENTS.md
+
+Telly is in OCaml: live television over the internet, for Haiku and air/OS,
+on guitype.
+
+## Commands
+
+```sh
+make setup    # once
+make test
+make lint
+```
+
+They run on any system: where there is no Haiku, its Media Kit is stubs that
+refuse a call (`stream/elsewhere_stubs.c`).
+
+## Layout
+
+```
+channels/  what is read, without the network: M3U playlists, HLS lists, XMLTV
+           schedules, and the names two lists call one channel
+stream/    a broadcast fetched, deciphered and decoded, in C++ over libcurl,
+           libcrypto and the Media Kit, and followed in OCaml
+bin/       the program: its window, the Guide, and what it keeps
+test/      tests of channels/
+```
+
+## Rules
+
+- Pictures and sound are decoded by the Media Kit alone, and kept in time by
+  the sound.
+- A playlist, its logos and its schedules are anyone's: none may stop the
+  program. Haiku's PNG reader ends a program that gives it a damaged picture,
+  so a logo is checked first (`channels/png.ml`).
+- A server that refuses a channel is taken at its word.
+- A schedule is read on another domain, and fetched only for the countries
+  whose channels are looked at.
