@@ -17,6 +17,9 @@ let height = 1.9
 let black : Drawing.color = Rgb (Color.rgb ~red:0 ~green:0 ~blue:0)
 let ink : Drawing.color = Mixed (Panel, black, 0.6)
 
+(* Of MediaPlayer's volume. *)
+let green = Color.rgb ~red:116 ~green:224 ~blue:0
+
 let polygon points =
   Drawing.polygon (List.map (fun (x, y) : Drawing.point -> { x; y }) points)
 

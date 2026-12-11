@@ -23,6 +23,7 @@ stream/    a broadcast fetched, deciphered and decoded, in C++ over libcurl,
            libcrypto and the Media Kit, and followed in OCaml
 bin/       the program: its window, the Guide, and what it keeps
 test/      tests of channels/
+package/   its package's recipe, for air/OS and Haiku
 ```
 
 ## Rules

@@ -52,3 +52,7 @@ let floor t =
 
 let later t seconds =
   Option.value (Ptime.add_span t (Ptime.Span.of_int_s seconds)) ~default:t
+
+let midnight t =
+  let date, _time = Ptime.to_date_time ~tz_offset_s:(here ()) t in
+  Option.value (Ptime.of_date ~tz_offset_s:(here ()) date) ~default:t
