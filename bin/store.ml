@@ -4,7 +4,11 @@
 module Haiku = Guitype.Haiku
 module Download = Guitype.Download
 
-type source = { name : string; address : string } (* on the web, or a file *)
+type source = {
+  name : string;
+  address : string; (* on the web, or a file *)
+  enabled : bool;
+}
 
 (* Public channels alone, none for adults, by country: what Hypnotix too
    begins with. *)
@@ -13,6 +17,7 @@ let first =
     name = "Free-TV";
     address =
       "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8";
+    enabled = true;
   }
 
 type t = {
@@ -55,7 +60,13 @@ let sources t =
                 ( Haiku.Message.find "name" fields,
                   Haiku.Message.find "address" fields )
               with
-              | [ String name ], [ String address ] -> Some { name; address }
+              | [ String name ], [ String address ] ->
+                  let enabled =
+                    match Haiku.Message.find "enabled" fields with
+                    | [ Bool enabled ] -> enabled
+                    | _ -> true
+                  in
+                  Some { name; address; enabled }
               | _, _ -> None)
           | _ -> None)
         (Haiku.Message.find "playlist" message)
@@ -65,10 +76,14 @@ let keep_sources t sources =
     (Haiku.Message.write
        (Filename.concat t.settings "Playlists")
        (List.map
-          (fun { name; address } ->
+          (fun { name; address; enabled } ->
             ( "playlist",
               Haiku.Message.Message
-                [ ("name", String name); ("address", String address) ] ))
+                [
+                  ("name", String name);
+                  ("address", String address);
+                  ("enabled", Bool enabled);
+                ] ))
           sources))
 
 let favorites t =
