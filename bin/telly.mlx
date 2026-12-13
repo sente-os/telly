@@ -892,7 +892,7 @@ let () =
     ~about:
       {
         name = "Telly";
-        version = "0.1";
+        version = "0.1.0";
         description = "Live television over the internet.";
         maker = "Sente";
         since = 2026;

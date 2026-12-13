@@ -1,5 +1,5 @@
 #!/bin/bash
-NAME=telly VERSION=0.1 REVISION=2
+NAME=telly VERSION=0.1.0 REVISION=1
 SUMMARY="Telly, live television over the internet"
 DESCRIPTION="Thousands of public channels from all over the world, or those \
 of any M3U playlist, with a guide to what is on them."
