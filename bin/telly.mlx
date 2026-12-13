@@ -179,7 +179,7 @@ let playlists_window ~playlists ~fetch_of ~add ~use ~remove ~close =
     title="Playlists"
     size=(48., 0.)
     resizable=false
-    shortcuts=[ (Window.Escape, close) ]
+    shortcuts=[ (Key.Escape, close) ]
     on_drop=(List.iter add)
     on_close=close>
     <For key=(fun p -> p.source.Store.address) each=(R.get playlists)>tile</For>
@@ -452,15 +452,11 @@ let telly ~store ~player ~mono_clock ~domains =
     television ~player ~mono_clock
   in
   let selected, set_selected = R.create_signal None in
-  let volume_text, set_volume_text = Setting.text "Volume" ~default:"0.8" in
-  let volume () =
-    Float.max 0.
-      (Float.min 1.
-         (Option.value (float_of_string_opt (R.get volume_text)) ~default:0.8))
-  in
+  let kept_volume, keep_volume = Setting.number "Volume" ~default:0.8 in
+  let volume () = Float.max 0. (Float.min 1. (R.get kept_volume)) in
   R.create_effect (fun () -> Player.set_volume player (volume ()));
   let set_volume v =
-    match set_volume_text (Printf.sprintf "%.3f" v) with
+    match keep_volume v with
     | Ok () -> ()
     | Error (`Setting _ as e) ->
         prerr_endline ("Telly: " ^ Setting.error_to_string e)
@@ -681,14 +677,14 @@ let telly ~store ~player ~mono_clock ~domains =
   in
   let channel_menu =
     <Menu title="Channel">
-      <Menu.Item shortcut=(Menu.Command 'p') on_click=toggle>
+      <Menu.Item shortcut=(Key.Command (Char 'p')) on_click=toggle>
         (if is_on () then "Stop" else "Watch")
       </Menu.Item>
       <Menu.Item on_click=(step (-1))>"Previous channel"</Menu.Item>
       <Menu.Item on_click=(step 1)>"Next channel"</Menu.Item>
       <Menu.Separator />
       <Menu.Item
-        shortcut=(Menu.Command 'd')
+        shortcut=(Key.Command (Char 'd'))
         checked=(current_is_favorite ())
         enabled=(Option.is_some (current ()))
         on_click=star_current>
@@ -696,13 +692,13 @@ let telly ~store ~player ~mono_clock ~domains =
       </Menu.Item>
       <Menu.Separator />
       <Menu.Item
-        shortcut=(Menu.Command 'm')
+        shortcut=(Key.Command (Char 'm'))
         checked=(Float.compare (volume ()) 0. <= 0)
         on_click=mute>
         "Mute"
       </Menu.Item>
       <Menu.Item
-        shortcut=(Menu.Shift_command 'f')
+        shortcut=(Key.Shift_command (Char 'f'))
         checked=(R.get full)
         on_click=fill_screen>
         "Full screen"
@@ -712,20 +708,20 @@ let telly ~store ~player ~mono_clock ~domains =
   let view_menu =
     <Menu title="View">
       <Menu.Item
-        shortcut=(Menu.Command '1')
+        shortcut=(Key.Command (Char '1'))
         checked=(R.get has_groups)
         on_click=(fun () -> show keep_groups (not (R.get has_groups)))>
         "Groups"
       </Menu.Item>
       <Menu.Item
-        shortcut=(Menu.Command '2')
+        shortcut=(Key.Command (Char '2'))
         checked=(R.get has_channels)
         on_click=(fun () -> show keep_channels (not (R.get has_channels)))>
         "Channels"
       </Menu.Item>
       <Menu.Separator />
       <Menu.Item
-        shortcut=(Menu.Command 'g')
+        shortcut=(Key.Command (Char 'g'))
         checked=(R.get guiding)
         enabled=(has_guide ())
         on_click=(fun () -> R.update set_guiding not)>
@@ -736,10 +732,11 @@ let telly ~store ~player ~mono_clock ~domains =
   let playlist_menu =
     <Menu title="Playlist">
       <Menu.Item
-        shortcut=(Menu.Command 'o') on_click=(fun () -> R.set set_listing true)>
+        shortcut=(Key.Command (Char 'o'))
+        on_click=(fun () -> R.set set_listing true)>
         "Playlists…"
       </Menu.Item>
-      <Menu.Item shortcut=(Menu.Command 'r') on_click=refresh_all>
+      <Menu.Item shortcut=(Key.Command (Char 'r')) on_click=refresh_all>
         "Refresh"
       </Menu.Item>
     </Menu>
@@ -793,9 +790,9 @@ let telly ~store ~player ~mono_clock ~domains =
   in
   let shortcuts =
     [
-      (Window.Command (Char 'f'), find);
-      (Command Up_arrow, step (-1));
-      (Command Down_arrow, step 1);
+      (Key.Command (Char 'f'), find);
+      (Command Up, step (-1));
+      (Command Down, step 1);
     ]
   in
   <Window
@@ -856,22 +853,18 @@ let telly ~store ~player ~mono_clock ~domains =
           ~on_key:(function
             | Up -> step (-1) ()
             | Down -> step 1 ()
-            | Typed ' ' -> toggle ()
-            | Typed 'f' -> close ()
-            | Typed 'm' -> mute ()
+            | Char ' ' -> toggle ()
+            | Char 'f' -> close ()
+            | Char 'm' -> mute ()
             | Left -> set_volume (Float.max 0. (volume () -. 0.05))
             | Right -> set_volume (Float.min 1. (volume () +. 0.05))
-            | Page_up | Page_down | Home | End | Enter | Backspace | Delete
-            | Typed _ | Command _ ->
+            | Page_up | Page_down | Home | End | Enter | Escape | Backspace
+            | Delete | Char _ | Command _ ->
                 ())
           ()
       in
       let shortcuts =
-        [
-          (Window.Escape, close);
-          (Command Up_arrow, step (-1));
-          (Command Down_arrow, step 1);
-        ]
+        [ (Key.Escape, close); (Command Up, step (-1)); (Command Down, step 1) ]
       in
       <Window
         full_screen=true

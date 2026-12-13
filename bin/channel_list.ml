@@ -224,6 +224,6 @@ let make ~channels ~selected ~watched ~favorite ~detail ~logo ~on_select
       | Home -> go (-Array.length (R.get rows))
       | End -> go (Array.length (R.get rows))
       | Enter -> Option.iter on_watch (R.get selected)
-      | Typed ' ' -> on_space ()
-      | Left | Right | Backspace | Delete | Typed _ | Command _ -> ())
+      | Char ' ' -> on_space ()
+      | Left | Right | Escape | Backspace | Delete | Char _ | Command _ -> ())
     ()

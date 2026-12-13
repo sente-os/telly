@@ -14,7 +14,7 @@ let same a b =
 let buttons = [ Previous; Toggle; Next ]
 let width = 10.5
 let height = 1.9
-let black : Drawing.color = Rgb (Color.rgb ~red:0 ~green:0 ~blue:0)
+let black : Drawing.color = Rgb Color.black
 let ink : Drawing.color = Mixed (Panel, black, 0.6)
 
 (* Of MediaPlayer's volume. *)

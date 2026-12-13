@@ -2,6 +2,7 @@
    in its settings, and what it has fetched, in its cache. *)
 
 module Haiku = Guitype.Haiku
+module Files = Guitype.Files
 module Download = Guitype.Download
 
 type source = {
@@ -32,10 +33,8 @@ let folder path =
   path
 
 let make () =
-  let settings =
-    folder (Filename.concat (Haiku.Folder.find Settings) "Telly")
-  in
-  let cache = folder (Filename.concat (Haiku.Folder.find Cache) "Telly") in
+  let settings = folder (Filename.concat (Files.folder Settings) "Telly") in
+  let cache = folder (Filename.concat (Files.folder Cache) "Telly") in
   {
     settings;
     lists = folder (Filename.concat cache "Playlists");
