@@ -6,6 +6,7 @@
   stream
   eio
   eio_main
+  logs
   eio.unix
   mtime
   ptime

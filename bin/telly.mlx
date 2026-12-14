@@ -108,7 +108,11 @@ let television ~player ~mono_clock =
                 R.set set_phase
                   (match said with
                   | Ok () -> Lost "It has ended."
-                  | Error (#Tuner.error as e) -> Lost (Tuner.error_to_string e))))
+                  | Error (#Tuner.error as e) ->
+                      let why = Tuner.error_to_string e in
+                      Logging.warn (fun m ->
+                          m "lost the channel %s: %s" channel.Playlist.name why);
+                      Lost why)))
           (fun () -> Eio.Promise.await left))
   in
   App.fork (fun () ->
@@ -261,7 +265,9 @@ let listings ~store ~domains ~playlists =
         | Ok found ->
             R.update set_schedule (fun known -> Schedule.add known found)
         | Error (`Gzip why) ->
-            prerr_endline ("Telly could not read " ^ address ^ ": " ^ why))
+            Logging.warn (fun m ->
+                m "could not read the schedule from %s: %s"
+                  (Logging.place address) why))
   in
   App.fork (fun () ->
       let rec next () =
@@ -459,7 +465,8 @@ let telly ~store ~player ~mono_clock ~domains =
     match keep_volume v with
     | Ok () -> ()
     | Error (`Setting _ as e) ->
-        prerr_endline ("Telly: " ^ Setting.error_to_string e)
+        Logging.warn (fun m ->
+            m "could not keep the volume: %s" (Setting.error_to_string e))
   in
   let loud = ref 0.8 in
   let mute () =
@@ -507,7 +514,9 @@ let telly ~store ~player ~mono_clock ~domains =
     match keep shown with
     | Ok () -> ()
     | Error (`Setting _ as e) ->
-        prerr_endline ("Telly: " ^ Setting.error_to_string e)
+        Logging.warn (fun m ->
+            m "could not keep what the window shows: %s"
+              (Setting.error_to_string e))
   in
   let guiding, set_guiding = R.create_signal ~equals:Bool.equal false in
   let listing, set_listing = R.create_signal ~equals:Bool.equal false in
@@ -879,6 +888,7 @@ let telly ~store ~player ~mono_clock ~domains =
       View.focus whole)
 
 let () =
+  Log.setup ();
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let mono_clock = Eio.Stdenv.mono_clock env in
