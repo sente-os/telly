@@ -28,6 +28,15 @@ struct Picture {
 
 enum State { kIdle, kOpening, kPlaying, kEnded, kFailed };
 
+// What the sound of a session is taken from.
+class Hearer {
+ public:
+  virtual void Fill(float* out, size_t frames) = 0;
+
+ protected:
+  ~Hearer() = default;
+};
+
 // What every session of a program shares.
 struct Screen {
   explicit Screen(int fd) : fd(fd) {}
@@ -41,9 +50,60 @@ struct Screen {
       // A full pipe already wakes whoever waits.
     }
   }
+
+  // Plays the hearer's sound, of this rate, in place of any other's. The
+  // player is the program's one, kept from session to session: a player
+  // deleted as another is made lets the Media Kit's thread outlive it.
+  bool Hear(Hearer* hearer, int rate, bigtime_t* latency) {
+    std::lock_guard<std::mutex> making(making_);
+    if (player_ == nullptr || rate_ != rate) {
+      if (player_ != nullptr) player_->Stop();
+      player_.reset();
+      rate_ = 0;
+      media_raw_audio_format format = media_raw_audio_format::wildcard;
+      format.frame_rate = rate;
+      format.channel_count = 2;
+      format.format = media_raw_audio_format::B_AUDIO_FLOAT;
+      format.byte_order = B_MEDIA_HOST_ENDIAN;
+      format.buffer_size = 2048 * 2 * sizeof(float);
+      auto player = std::make_unique<BSoundPlayer>(&format, "Telly", &Screen::Filled, nullptr, this);
+      if (player->InitCheck() != B_OK || player->Start() != B_OK) return false;
+      player->SetHasData(true);
+      player_ = std::move(player);
+      rate_ = rate;
+    }
+    *latency = player_->Latency();
+    std::lock_guard<std::mutex> guard(hearing_);
+    hearer_ = hearer;
+    return true;
+  }
+
+  // Once it returns, the hearer is not asked for sound again.
+  void Unhear(Hearer* hearer) {
+    std::lock_guard<std::mutex> guard(hearing_);
+    if (hearer_ == hearer) hearer_ = nullptr;
+  }
+
+ private:
+  static void Filled(void* cookie, void* buffer, size_t size, const media_raw_audio_format&) {
+    Screen* screen = static_cast<Screen*>(cookie);
+    float* out = static_cast<float*>(buffer);
+    size_t frames = size / sizeof(float) / 2;
+    std::lock_guard<std::mutex> guard(screen->hearing_);
+    if (screen->hearer_ != nullptr)
+      screen->hearer_->Fill(out, frames);
+    else
+      std::fill(out, out + frames * 2, 0.0f);
+  }
+
+  std::mutex making_, hearing_;
+  // Deleted before the locks its thread takes.
+  std::unique_ptr<BSoundPlayer> player_;
+  int rate_ = 0;
+  Hearer* hearer_ = nullptr;
 };
 
-class Session : public std::enable_shared_from_this<Session> {
+class Session : public Hearer, public std::enable_shared_from_this<Session> {
  public:
   Session(std::shared_ptr<Screen> screen, std::shared_ptr<Feed> feed, std::shared_ptr<Feed> sound)
       : screen_(std::move(screen)), feed_(std::move(feed)), sound_(std::move(sound)) {}
@@ -162,8 +222,7 @@ class Session : public std::enable_shared_from_this<Session> {
     if (sounds_) listening = std::thread([&] { Hear(audio, sounds.u.raw_audio); });
     if (video != nullptr) See(video, pictures.u.raw_video);
     if (listening.joinable()) listening.join();
-    if (player_ != nullptr) player_->Stop();
-    player_.reset();
+    if (sounds_) screen_->Unhear(this);
     Say(kEnded);
   }
 
@@ -255,18 +314,7 @@ class Session : public std::enable_shared_from_this<Session> {
     if (wanted.frame_rate <= 0 || wanted.channel_count == 0 || wanted.buffer_size == 0) return false;
     rate_ = (int)wanted.frame_rate;
     ring_.assign((size_t)rate_ * kRing * 2, 0);
-    media_raw_audio_format format = media_raw_audio_format::wildcard;
-    format.frame_rate = rate_;
-    format.channel_count = 2;
-    format.format = media_raw_audio_format::B_AUDIO_FLOAT;
-    format.byte_order = B_MEDIA_HOST_ENDIAN;
-    format.buffer_size = 2048 * 2 * sizeof(float);
-    auto player = std::make_unique<BSoundPlayer>(&format, "Telly", &Session::Filled, nullptr, this);
-    if (player->InitCheck() != B_OK || player->Start() != B_OK) return false;
-    player->SetHasData(true);
-    latency_ = player->Latency();
-    player_ = std::move(player);
-    return true;
+    return screen_->Hear(this, rate_, &latency_);
   }
 
   void Hear(BMediaTrack* track, const media_raw_audio_format& format) {
@@ -312,11 +360,7 @@ class Session : public std::enable_shared_from_this<Session> {
     }
   }
 
-  static void Filled(void* cookie, void* buffer, size_t size, const media_raw_audio_format&) {
-    static_cast<Session*>(cookie)->Fill(static_cast<float*>(buffer), size / sizeof(float) / 2);
-  }
-
-  void Fill(float* out, size_t frames) {
+  void Fill(float* out, size_t frames) override {
     std::unique_lock<std::mutex> held(lock_);
     bigtime_t heard = system_time() + latency_;
     size_t given = 0, room = ring_.size() / 2;
@@ -375,5 +419,4 @@ class Session : public std::enable_shared_from_this<Session> {
   bool sounds_ = false;
   bigtime_t apart_ = 0;  // how much later the first sound is than the first picture
   bigtime_t latency_ = 0;
-  std::unique_ptr<BSoundPlayer> player_;
 };
