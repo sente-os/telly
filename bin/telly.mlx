@@ -797,6 +797,7 @@ let telly ~store ~player ~mono_clock ~domains =
   in
   <Window
     size=(88., 46.)
+    document=true
     margin=No_spacing
     shortcuts
     menus=[ channel_menu; view_menu; playlist_menu ]

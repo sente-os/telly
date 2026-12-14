@@ -570,6 +570,7 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
   <Window
     title=("Guide \u{2013} " ^ name ())
     size=(80., 40.)
+    document=true
     margin=No_spacing
     shortcuts=[
                 (Key.Escape, close);
