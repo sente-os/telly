@@ -731,8 +731,8 @@ let telly ~store ~player ~mono_clock ~domains =
       <Menu.Item
         shortcut=(Key.Command (Char 'o'))
         on_click=(fun () ->
-          R.set set_listing true;
-          Window.to_front listing)>
+                     R.set set_listing true;
+                     Window.to_front listing)>
         "Playlists…"
       </Menu.Item>
       <Menu.Item shortcut=(Key.Command (Char 'r')) on_click=refresh_all>
