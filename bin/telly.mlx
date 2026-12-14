@@ -640,29 +640,17 @@ let telly ~store ~player ~mono_clock ~domains =
       ~on_watch ~on_star:star ~on_space:toggle ()
   in
   let none () = List.is_empty (R.get shown) in
-  let pressed, set_pressed = R.create_signal None in
-  let on_control button =
-    R.set set_pressed (Some button);
-    match button with
-    | Controls.Previous -> step (-1) ()
-    | Toggle -> toggle ()
+  let on_control : Media_buttons.button -> unit = function
+    | Previous -> step (-1) ()
+    | Play_pause | Stop -> toggle ()
     | Next -> step 1 ()
   in
-  let control_tip = function
-    | Controls.Previous -> "Previous channel"
-    | Toggle -> "Watch or stop"
-    | Next -> "Next channel"
-  in
-  let controls =
-    Canvas.make ~width:(Const Controls.width)
-      ~height:(Const (fun _size -> Controls.height))
-      ~grows:(Const Canvas.Fixed)
-      ~draw:
-        (Derived
-           (fun () -> Controls.draw ~on:(is_on ()) ~pressed:(R.get pressed)))
-      ~on_press:on_control
-      ~on_release:(fun () -> R.set set_pressed None)
-      ~tip:control_tip ()
+  let controls () =
+    <Media_buttons
+      state=(if is_on () then Playing else Stopped)
+      buttons=[ Previous; Play_pause; Next ]
+      on_press=on_control
+    />
   in
   let sound =
     [
@@ -822,7 +810,7 @@ let telly ~store ~player ~mono_clock ~domains =
         view
         <Column margin=Small>
           <Row>
-            controls
+            (controls ())
             <Column spacing=No_spacing>
               <Label truncate=true fill=true>(status ())</Label>
               <Show when_=(not (String.equal (next ()) ""))>
