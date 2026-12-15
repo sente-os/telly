@@ -10,6 +10,7 @@
 NOT_HERE(telly_player_create)
 NOT_HERE(telly_player_start)
 NOT_HERE(telly_player_stop)
+NOT_HERE(telly_player_close)
 NOT_HERE(telly_player_volume)
 NOT_HERE(telly_player_state)
 NOT_HERE(telly_player_take)

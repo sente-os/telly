@@ -8,28 +8,43 @@ external start_ : handle -> Feed.t -> Feed.t option -> unit
   = "telly_player_start"
 
 external stop_ : handle -> unit = "telly_player_stop"
+external close_ : handle -> unit = "telly_player_close"
 external volume_ : handle -> float -> unit = "telly_player_volume"
 external state_ : handle -> int * string = "telly_player_state"
 external take_ : handle -> picture option = "telly_player_take"
 
-type t = { handle : handle; happened : Eio.Condition.t; mutable told : state }
+type t = {
+  handle : handle;
+  readable : Unix.file_descr;
+  signal : Unix.file_descr;
+  happened : Eio.Condition.t;
+  mutable told : state;
+}
 
-let rec listen t readable buffer =
-  Eio_unix.await_readable readable;
-  ignore (Unix.read readable buffer 0 (Bytes.length buffer) : int);
-  Eio.Condition.broadcast t.happened;
-  listen t readable buffer
-
-let create ~sw =
+let create () =
   let readable, signal = Unix.pipe ~cloexec:true () in
   Unix.set_nonblock signal;
-  (* The player is the program's to its end, as its threads may be. *)
-  let t =
-    { handle = create_ signal; happened = Eio.Condition.create (); told = Idle }
-  in
-  Eio.Switch.on_release sw (fun () -> stop_ t.handle);
-  Eio.Fiber.fork_daemon ~sw (fun () -> listen t readable (Bytes.create 256));
-  t
+  {
+    handle = create_ signal;
+    readable;
+    signal;
+    happened = Eio.Condition.create ();
+    told = Idle;
+  }
+
+let rec listen t buffer =
+  Eio_unix.await_readable t.readable;
+  ignore (Unix.read t.readable buffer 0 (Bytes.length buffer) : int);
+  Eio.Condition.broadcast t.happened;
+  listen t buffer
+
+let run t =
+  Fun.protect
+    ~finally:(fun () ->
+      close_ t.handle;
+      Unix.close t.signal;
+      Unix.close t.readable)
+    (fun () -> listen t (Bytes.create 256))
 
 let state t =
   match state_ t.handle with

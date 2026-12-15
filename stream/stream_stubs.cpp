@@ -1,3 +1,4 @@
+#include <list>
 #include <memory>
 #include <string>
 
@@ -13,8 +14,19 @@ extern "C" {
 namespace {
 
 struct Player {
-  std::shared_ptr<Screen> screen;
-  std::shared_ptr<Session> session;
+  // In this order, as each needs those before it to its end.
+  std::unique_ptr<Screen> screen;  // none once it is closed
+  std::list<std::unique_ptr<Session>> ending;
+  std::unique_ptr<Session> session;
+
+  // Told to stop, and kept until it has, so that the next need not wait.
+  void Stop() {
+    if (session != nullptr) {
+      session->Stop();
+      ending.push_back(std::move(session));
+    }
+    ending.remove_if([](const std::unique_ptr<Session>& session) { return session->Done(); });
+  }
 };
 
 template <typename T>
@@ -35,28 +47,44 @@ value text(const std::string& text) {
 extern "C" {
 
 value telly_player_create(value fd) {
-  return handle_of(new Player{std::make_shared<Screen>(Int_val(fd)), nullptr});
+  return handle_of(new Player{std::make_unique<Screen>(Int_val(fd)), {}, nullptr});
 }
 
 value telly_player_start(value handle, value feed, value sound) {
   Player* player = of<Player>(handle);
-  if (player->session != nullptr) player->session->Stop();
-  player->session = std::make_shared<Session>(
-      player->screen, *of<std::shared_ptr<Feed>>(feed),
-      Is_some(sound) ? *of<std::shared_ptr<Feed>>(Some_val(sound)) : nullptr);
-  player->session->Start();
+  std::shared_ptr<Feed> pictures = *of<std::shared_ptr<Feed>>(feed);
+  std::shared_ptr<Feed> sounds =
+      Is_some(sound) ? *of<std::shared_ptr<Feed>>(Some_val(sound)) : nullptr;
+  player->Stop();
+  if (player->screen == nullptr) {
+    pictures->Stop();
+    if (sounds != nullptr) sounds->Stop();
+    return Val_unit;
+  }
+  player->session = std::make_unique<Session>(player->screen.get(), pictures, sounds);
   return Val_unit;
 }
 
 value telly_player_stop(value handle) {
-  Player* player = of<Player>(handle);
-  if (player->session != nullptr) player->session->Stop();
-  player->session = nullptr;
+  of<Player>(handle)->Stop();
   return Val_unit;
 }
 
+// Stops it for good: no thread of it is left once it returns.
+value telly_player_close(value handle) {
+  CAMLparam1(handle);
+  Player* player = of<Player>(handle);
+  player->Stop();
+  caml_release_runtime_system();
+  player->ending.clear();
+  player->screen.reset();
+  caml_acquire_runtime_system();
+  CAMLreturn(Val_unit);
+}
+
 value telly_player_volume(value handle, value volume) {
-  of<Player>(handle)->screen->volume = Double_val(volume);
+  Player* player = of<Player>(handle);
+  if (player->screen != nullptr) player->screen->volume = Double_val(volume);
   return Val_unit;
 }
 

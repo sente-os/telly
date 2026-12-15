@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -37,9 +38,12 @@ class Hearer {
   ~Hearer() = default;
 };
 
-// What every session of a program shares.
+// What every session of a program shares, and outlives them.
 struct Screen {
   explicit Screen(int fd) : fd(fd) {}
+  ~Screen() {
+    if (player_ != nullptr) player_->Stop();
+  }
 
   const int fd;  // a byte is written to it when something happens
   std::atomic<float> volume{1};
@@ -103,15 +107,24 @@ struct Screen {
   Hearer* hearer_ = nullptr;
 };
 
-class Session : public Hearer, public std::enable_shared_from_this<Session> {
+// One broadcast, decoded from when it is made until it is deleted, which waits
+// for its thread: all a thread waits for, Stop wakes.
+class Session final : public Hearer {
  public:
-  Session(std::shared_ptr<Screen> screen, std::shared_ptr<Feed> feed, std::shared_ptr<Feed> sound)
-      : screen_(std::move(screen)), feed_(std::move(feed)), sound_(std::move(sound)) {}
-
-  // Its threads keep it until they are done.
-  void Start() {
-    std::thread([self = shared_from_this()] { self->Run(); }).detach();
+  Session(Screen* screen, std::shared_ptr<Feed> feed, std::shared_ptr<Feed> sound)
+      : screen_(screen), feed_(std::move(feed)), sound_(std::move(sound)) {
+    thread_ = std::thread([this] {
+      Run();
+      done_ = true;
+    });
   }
+  ~Session() {
+    Stop();
+    thread_.join();
+  }
+
+  // Whether deleting it waits for nothing.
+  bool Done() const { return done_; }
 
   void Stop() {
     feed_->Stop();
@@ -397,7 +410,7 @@ class Session : public Hearer, public std::enable_shared_from_this<Session> {
     std::fill(out + given * 2, out + frames * 2, 0.0f);
   }
 
-  const std::shared_ptr<Screen> screen_;
+  Screen* const screen_;
   const std::shared_ptr<Feed> feed_, sound_;
   std::mutex lock_;
   std::condition_variable changed_;
@@ -419,4 +432,6 @@ class Session : public Hearer, public std::enable_shared_from_this<Session> {
   bool sounds_ = false;
   bigtime_t apart_ = 0;  // how much later the first sound is than the first picture
   bigtime_t latency_ = 0;
+  std::atomic<bool> done_{false};
+  std::thread thread_;
 };

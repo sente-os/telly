@@ -897,5 +897,6 @@ let () =
   in
   App.main ~id:signature ~about (fun () ->
       let store = Store.make web in
-      let player = Player.create ~sw in
+      let player = Player.create () in
+      App.fork (fun () -> Player.run player);
       telly ~store ~web ~player ~mono_clock ~domains:(Eio.Stdenv.domain_mgr env))

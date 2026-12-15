@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Built on guitype 0.5.
+- Quitting while a channel plays no longer crashes.
 - The main window has no resize corner, as Kino's has none: it is resized by
   its borders.
 - The Guide says a program's channel and time beside its title, clear of the

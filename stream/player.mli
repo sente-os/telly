@@ -4,7 +4,13 @@
 
 type t
 
-val create : sw:Eio.Switch.t -> t
+val create : unit -> t
+
+val run : t -> 'a
+(** Tells of what happens to it until cancelled, then stops it for good and
+    waits until its threads and its sound are done; what is started after that
+    is not played. Run it in a fiber of the window's: the Media Kit takes away
+    what they play on as the program's [BApplication] goes. *)
 
 type state =
   | Idle
