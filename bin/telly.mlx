@@ -78,7 +78,7 @@ type television = {
   stop : unit -> unit;
 }
 
-let television ~player ~mono_clock =
+let television ~player ~web ~mono_clock =
   let watched, set_watched = R.create_signal None in
   let phase, set_phase = R.create_signal Off in
   let picture, set_picture = R.create_signal None in
@@ -101,7 +101,9 @@ let television ~player ~mono_clock =
     App.fork (fun () ->
         Eio.Fiber.first
           (fun () ->
-            let said = Tuner.watch player ~mono_clock channel in
+            let said =
+              Tuner.watch player ~web ~now:Ptime_clock.now ~mono_clock channel
+            in
             Player.stop player;
             R.batch (fun () ->
                 R.set set_picture None;
@@ -301,7 +303,7 @@ let listings ~store ~domains ~playlists =
   in
   { schedule; is_reading = (fun () -> R.get reading > 0); ask }
 
-let telly ~store ~player ~mono_clock ~domains =
+let telly ~store ~web ~player ~mono_clock ~domains =
   let sources, set_sources = R.create_signal (Store.sources store) in
   let read source =
     let text = Option.value (Store.kept store source) ~default:"" in
@@ -455,7 +457,7 @@ let telly ~store ~player ~mono_clock ~domains =
         Playlist.search (R.get query) here)
   in
   let { watched; phase; picture; watch; stop } =
-    television ~player ~mono_clock
+    television ~player ~web ~mono_clock
   in
   let selected, set_selected = R.create_signal None in
   let kept_volume, keep_volume = Setting.number "Volume" ~default:0.8 in
@@ -881,15 +883,19 @@ let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let mono_clock = Eio.Stdenv.mono_clock env in
-  App.main ~id:signature
-    ~about:
-      {
-        name = "Telly";
-        version = "0.1.0";
-        description = "Live television over the internet.";
-        maker = "Sente";
-        since = 2026;
-      } (fun () ->
-      let store = Store.make () in
+  let about =
+    {
+      App.name = "Telly";
+      version = "0.1.0";
+      description = "Live television over the internet.";
+      maker = "Sente";
+      since = 2026;
+    }
+  in
+  let web =
+    Guitype_web.create ~sw ~net:(Eio.Stdenv.net env) ~mono_clock ~about
+  in
+  App.main ~id:signature ~about (fun () ->
+      let store = Store.make web in
       let player = Player.create ~sw in
-      telly ~store ~player ~mono_clock ~domains:(Eio.Stdenv.domain_mgr env))
+      telly ~store ~web ~player ~mono_clock ~domains:(Eio.Stdenv.domain_mgr env))

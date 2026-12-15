@@ -17,6 +17,9 @@ depends: [
   "mtime" {>= "2.1"}
   "ptime" {>= "1.2"}
   "decompress" {>= "1.6"}
+  "spindle-client" {>= "0.18.0" & < "0.19.0"}
+  "spindle-http" {>= "0.18.0"}
+  "mirage-crypto" {>= "2.1.0"}
   "mlx" {>= "0.12"}
   "alcotest" {with-test & >= "1.9.1"}
   "qcheck-alcotest" {with-test & >= "0.91"}

@@ -126,9 +126,6 @@ let find line address =
                    })
           | None -> Error (`Hls `Not_a_playlist)))
 
-let connection (channel : Playlist.channel) f =
-  Line.with_ ?user_agent:channel.user_agent ?referrer:channel.referrer f
-
 (* The player's, whatever else goes on. *)
 let until_over player f =
   Eio.Fiber.first
@@ -143,11 +140,13 @@ let until_over player f =
       | Failed why -> Error (`Broadcast why)
       | Idle | Opening | Playing | Ended -> Ok None)
 
-let watch player ~mono_clock (channel : Playlist.channel) =
-  connection channel @@ fun line ->
-  connection channel @@ fun sound_line ->
-  let follower line = { line; keys = Hashtbl.create 4 } in
-  let pictures = follower line and sounds = follower sound_line in
+let watch player ~web ~now ~mono_clock (channel : Playlist.channel) =
+  let line =
+    Line.create web ~now ?user_agent:channel.user_agent
+      ?referrer:channel.referrer ()
+  in
+  let follower () = { line; keys = Hashtbl.create 4 } in
+  let pictures = follower () and sounds = follower () in
   let* source = find line channel.address in
   match source with
   | Direct address ->

@@ -3,7 +3,7 @@
 
 module Haiku = Guitype_haiku
 module Files = Guitype.Files
-module Download = Guitype.Download
+module Web = Guitype_web
 
 type source = {
   name : string;
@@ -22,6 +22,7 @@ let first =
   }
 
 type t = {
+  web : Web.t;
   settings : string;
   lists : string;
   logos : string;
@@ -32,10 +33,11 @@ let folder path =
   (match Sys.mkdir path 0o755 with () -> () | exception Sys_error _ -> ());
   path
 
-let make () =
+let make web =
   let settings = folder (Filename.concat (Files.folder Settings) "Telly") in
   let cache = folder (Filename.concat (Files.folder Cache) "Telly") in
   {
+    web;
     settings;
     lists = folder (Filename.concat cache "Playlists");
     logos = folder (Filename.concat cache "Logos");
@@ -120,10 +122,10 @@ let fetch t source =
   if not (is_web source) then Ok ()
   else
     let path = fetched t.lists source.address in
-    match Download.file ~url:source.address path with
+    match Web.download t.web ~url:source.address path with
     | Ok Fetched -> Ok ()
     | Ok Not_found -> Error "There is nothing at that address."
-    | Error (`Download _ as e) -> Error (Download.error_to_string e)
+    | Error (`Download _ as e) -> Error (Web.error_to_string e)
 
 type logo = Unknown | Nothing | Picture of string
 
@@ -152,7 +154,7 @@ let fetch_logo t =
   let first_at = Hashtbl.create 256 in
   fun address ->
     let path = fetched t.logos address in
-    match Download.file ~url:address path with
+    match Web.download t.web ~url:address path with
     | Ok Not_found | Error (`Download _) -> false
     | Ok Fetched -> (
         match read path with
@@ -191,7 +193,9 @@ let schedule t address =
   in
   if is_fresh () then Some path
   else
-    match Download.file ~timeout:Mtime.Span.(2 * min) ~url:address path with
+    match
+      Web.download t.web ~timeout:Mtime.Span.(2 * min) ~url:address path
+    with
     | Ok Fetched -> Some path
     | Ok Not_found | Error (`Download _) ->
         if Sys.file_exists path then Some path else None

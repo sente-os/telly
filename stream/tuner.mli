@@ -6,6 +6,8 @@ val error_to_string : error -> string
 
 val watch :
   Player.t ->
+  web:Guitype_web.t ->
+  now:(unit -> Ptime.t) ->
   mono_clock:_ Eio.Time.Mono.t ->
   Channels.Playlist.channel ->
   (unit, [> error ]) result

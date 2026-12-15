@@ -1,3 +1,16 @@
 (test
  (name test_channels)
- (libraries channels mtime ptime alcotest qcheck-core qcheck-alcotest))
+ (modules test_channels)
+ (libraries
+  channels
+  mirage-crypto
+  mtime
+  ptime
+  alcotest
+  qcheck-core
+  qcheck-alcotest))
+
+(test
+ (name test_line)
+ (modules test_line)
+ (libraries stream guitype guitype-web eio eio_main ptime alcotest))

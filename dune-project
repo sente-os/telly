@@ -54,6 +54,14 @@
    (>= 1.2))
   (decompress
    (>= 1.6))
+  (spindle-client
+   (and
+    (>= 0.18.0)
+    (< 0.19.0)))
+  (spindle-http
+   (>= 0.18.0))
+  (mirage-crypto
+   (>= 2.1.0))
   (mlx
    (>= 0.12))
   (alcotest

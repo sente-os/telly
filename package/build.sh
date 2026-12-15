@@ -24,4 +24,4 @@ mimeset -f "$APP"
 MENU=$STAGE$PREFIX/data/deskbar/menu/Applications
 mkdir -p "$MENU"
 ln -s ../../../../apps/Telly "$MENU/Telly"
-create_package lib:libcurl lib:libcrypto
+create_package lib:libgmp
