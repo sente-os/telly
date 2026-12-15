@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Built on guitype 0.5.
+- The main window has no resize corner, as Kino's has none: it is resized by
+  its borders.
+- The Guide says a program's channel and time beside its title, clear of the
+  window's corner.
 
 ## 0.1.0 (2026-12-13)
 

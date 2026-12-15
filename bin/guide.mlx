@@ -282,7 +282,8 @@ let about { channel; program } =
     | "" -> []
     | text -> "" :: Text.wrapped ~columns:60 text)
 
-(* The program chosen, in a line; a tip has the rest of it. *)
+(* The program chosen, in a line that ends before the window's resize knob; a
+   tip has the rest of it. *)
 let draw_detail ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
   match chosen with
   | None -> []
@@ -293,18 +294,19 @@ let draw_detail ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
         ^ (match day ~now program.start with "Today" -> "" | day -> day ^ " ")
         ^ times program
       in
-      let right = width -. (em *. 0.6) in
-      let left = em *. 0.6 in
-      let until = right -. Drawing.text_width ~size:em when_ -. gap in
-      let room = Float.max 0. (until -. left) in
+      let left = em *. 0.6 and right = width -. (em *. 2.) in
+      let placed = Drawing.text_width ~size:em when_ in
+      let room = Float.max 0. (right -. left -. gap -. placed) in
       let wide =
         Float.min room (Drawing.text_width ~bold:true ~size:em program.title)
       in
-      let rest = room -. wide -. gap in
+      let at = left +. wide +. gap in
+      let described = at +. placed +. gap in
+      let rest = right -. described in
       [
         Drawing.text ~bold:true ~within:room Panel_text ~size:em { x = left; y }
           program.title;
-        Drawing.text ~align:Right muted ~size:em { x = right; y } when_;
+        Drawing.text muted ~size:em { x = at; y } when_;
         Drawing.area
           { left = 0.; top = 0.; right = width; bottom = height }
           cell;
@@ -313,8 +315,7 @@ let draw_detail ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
       if Float.compare rest (em *. 4.) < 0 then []
       else
         [
-          Drawing.text ~within:rest Panel_text ~size:em
-            { x = left +. wide +. gap; y }
+          Drawing.text ~within:rest Panel_text ~size:em { x = described; y }
             (Text.one_line program.description);
         ]
 
