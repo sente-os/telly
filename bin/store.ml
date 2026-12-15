@@ -1,7 +1,7 @@
 (* What Telly keeps between its runs: its playlists and what is a favorite,
    in its settings, and what it has fetched, in its cache. *)
 
-module Haiku = Guitype.Haiku
+module Haiku = Guitype_haiku
 module Files = Guitype.Files
 module Download = Guitype.Download
 

@@ -2,6 +2,7 @@
  (name telly)
  (libraries
   guitype
+  guitype.haiku
   channels
   stream
   eio
