@@ -13,4 +13,4 @@ HOMEPAGE="https://getsente.io"
 ocaml_program bin/telly.exe apps/Telly Telly.rdef Icon.rdef
 
 deskbar_menu Telly
-create_package lib:libgmp
+create_package
