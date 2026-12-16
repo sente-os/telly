@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Built on guitype 0.5.
+- Built on guitype 0.6.
 - Quitting while a channel plays no longer crashes.
 - The main window has no resize corner, as Kino's has none: it is resized by
   its borders.
