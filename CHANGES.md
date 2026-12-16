@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A new icon, a set with its picture on, drawn to Haiku's guidelines.
 - Built on guitype 0.6.
 - Quitting while a channel plays no longer crashes.
 - The main window has no resize corner, as Kino's has none: it is resized by
