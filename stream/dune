@@ -1,6 +1,15 @@
 (library
  (name stream)
- (libraries channels eio eio.unix mtime unix)
+ (libraries
+  channels
+  guitype-web
+  eio
+  eio.unix
+  mtime
+  ptime
+  spindle-client
+  spindle-http
+  unix)
  (foreign_archives stream_toolkit)
  (c_library_flags
   (:include link_flags.sexp)))
@@ -18,7 +27,7 @@
    -Wall
    -I/boot/system/develop/headers/private/shared
    -I/boot/system/develop/headers/private/media/experimental))
- (extra_deps feed.h line.h session.h))
+ (extra_deps feed.h session.h))
 
 (foreign_library
  (archive_name stream_toolkit)
@@ -33,7 +42,7 @@
  (action
   (with-stdout-to
    link_flags.sexp
-   (echo "(-lmedia -lcurl -lcrypto -lbe -lstdc++)"))))
+   (echo "(-lmedia -lbe -lstdc++)"))))
 
 (rule
  (enabled_if

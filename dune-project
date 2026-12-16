@@ -36,22 +36,36 @@
    (>= 5.5))
   (guitype
    (and
-    (>= 0.4.0)
-    (< 0.5.0)))
+    (>= 0.6.0)
+    (< 0.7.0)))
+  (guitype-web
+   (and
+    (>= 0.6.0)
+    (< 0.7.0)))
   (ppx_guitype
    (and
-    (>= 0.4.0)
-    (< 0.5.0)))
+    (>= 0.6.0)
+    (< 0.7.0)))
   (eio
    (>= 1.5))
   (eio_main
    (>= 1.5))
+  (logs
+   (>= 0.7.0))
   (mtime
    (>= 2.1))
   (ptime
    (>= 1.2))
   (decompress
    (>= 1.6))
+  (spindle-client
+   (and
+    (>= 0.18.1)
+    (< 0.19.0)))
+  (spindle-http
+   (>= 0.18.1))
+  (mirage-crypto
+   (>= 2.1.0))
   (mlx
    (>= 0.12))
   (alcotest

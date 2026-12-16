@@ -1,8 +1,9 @@
 (* What Telly keeps between its runs: its playlists and what is a favorite,
    in its settings, and what it has fetched, in its cache. *)
 
-module Haiku = Guitype.Haiku
-module Download = Guitype.Download
+module Haiku = Guitype_haiku
+module Files = Guitype.Files
+module Web = Guitype_web
 
 type source = {
   name : string;
@@ -21,6 +22,7 @@ let first =
   }
 
 type t = {
+  web : Web.t;
   settings : string;
   lists : string;
   logos : string;
@@ -31,12 +33,11 @@ let folder path =
   (match Sys.mkdir path 0o755 with () -> () | exception Sys_error _ -> ());
   path
 
-let make () =
-  let settings =
-    folder (Filename.concat (Haiku.Folder.find Settings) "Telly")
-  in
-  let cache = folder (Filename.concat (Haiku.Folder.find Cache) "Telly") in
+let make web =
+  let settings = folder (Filename.concat (Files.folder Settings) "Telly") in
+  let cache = folder (Filename.concat (Files.folder Cache) "Telly") in
   {
+    web;
     settings;
     lists = folder (Filename.concat cache "Playlists");
     logos = folder (Filename.concat cache "Logos");
@@ -46,8 +47,8 @@ let make () =
 let complain what = function
   | Ok () -> ()
   | Error e ->
-      prerr_endline
-        ("Telly could not keep " ^ what ^ ": " ^ Haiku.error_to_string e)
+      Logging.warn (fun m ->
+          m "could not keep %s: %s" what (Haiku.error_to_string e))
 
 let sources t =
   match Haiku.Message.read (Filename.concat t.settings "Playlists") with
@@ -72,7 +73,7 @@ let sources t =
         (Haiku.Message.find "playlist" message)
 
 let keep_sources t sources =
-  complain "its playlists"
+  complain "the playlists"
     (Haiku.Message.write
        (Filename.concat t.settings "Playlists")
        (List.map
@@ -95,7 +96,7 @@ let favorites t =
         (Haiku.Message.find "address" message)
 
 let keep_favorites t favorites =
-  complain "its favorites"
+  complain "the favorites"
     (Haiku.Message.write
        (Filename.concat t.settings "Favorites")
        (List.map
@@ -121,10 +122,10 @@ let fetch t source =
   if not (is_web source) then Ok ()
   else
     let path = fetched t.lists source.address in
-    match Download.file ~url:source.address path with
+    match Web.download t.web ~url:source.address path with
     | Ok Fetched -> Ok ()
     | Ok Not_found -> Error "There is nothing at that address."
-    | Error (`Download _ as e) -> Error (Download.error_to_string e)
+    | Error (`Download _ as e) -> Error (Web.error_to_string e)
 
 type logo = Unknown | Nothing | Picture of string
 
@@ -145,7 +146,7 @@ let blank path =
   with
   | () -> ()
   | exception Sys_error why ->
-      prerr_endline ("Telly could not keep a logo: " ^ why)
+      Logging.warn (fun m -> m "could not keep a logo: %s" why)
 
 (* Some servers answer with a picture that says they will not show the one
    asked for: the same for every address, so one that comes twice is none. *)
@@ -153,7 +154,7 @@ let fetch_logo t =
   let first_at = Hashtbl.create 256 in
   fun address ->
     let path = fetched t.logos address in
-    match Download.file ~url:address path with
+    match Web.download t.web ~url:address path with
     | Ok Not_found | Error (`Download _) -> false
     | Ok Fetched -> (
         match read path with
@@ -192,7 +193,9 @@ let schedule t address =
   in
   if is_fresh () then Some path
   else
-    match Download.file ~timeout:Mtime.Span.(2 * min) ~url:address path with
+    match
+      Web.download t.web ~timeout:Mtime.Span.(2 * min) ~url:address path
+    with
     | Ok Fetched -> Some path
     | Ok Not_found | Error (`Download _) ->
         if Sys.file_exists path then Some path else None

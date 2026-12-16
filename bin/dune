@@ -2,10 +2,13 @@
  (name telly)
  (libraries
   guitype
+  guitype.haiku
+  guitype-web
   channels
   stream
   eio
   eio_main
+  logs
   eio.unix
   mtime
   ptime

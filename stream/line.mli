@@ -1,11 +1,17 @@
-(** A connection to who broadcasts. Its fibers wait while it works, one at a
-    time, on a thread of its own, and one cancelled soon leaves. *)
+(** A connection to who broadcasts, with the cookies it is given. *)
 
 type t
 type error = [ `Line of string ]
 
 val error_to_string : error -> string
-val with_ : ?user_agent:string -> ?referrer:string -> (t -> 'a) -> 'a
+
+val create :
+  Guitype_web.t ->
+  now:(unit -> Ptime.t) ->
+  ?user_agent:string ->
+  ?referrer:string ->
+  unit ->
+  t
 
 type document = {
   body : string;
@@ -29,4 +35,5 @@ val fetch :
   string ->
   (unit, [> error ]) result
 (** Into the feed as it comes, deciphered by AES-128 with a key and the bytes it
-    starts from. Cancelled, it stops the feed. *)
+    starts from. It waits while the feed has enough. Cancelled, it stops the
+    feed. *)

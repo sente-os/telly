@@ -17,10 +17,10 @@ refuse a call (`stream/elsewhere_stubs.c`).
 ## Layout
 
 ```
-channels/  what is read, without the network: M3U playlists, HLS lists, XMLTV
-           schedules, and the names two lists call one channel
-stream/    a broadcast fetched, deciphered and decoded, in C++ over libcurl,
-           libcrypto and the Media Kit, and followed in OCaml
+channels/  what is read, without the network: M3U playlists, HLS lists, their
+           cipher, XMLTV schedules, and the names two lists call one channel
+stream/    a broadcast fetched and followed, over guitype-web's client, and
+           decoded, in C++ over the Media Kit
 bin/       the program: its window, the Guide, and what it keeps
 test/      tests of channels/
 package/   its package's recipe, for air/OS and Haiku

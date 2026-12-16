@@ -341,6 +341,47 @@ let which () =
     (Playlist.schedules
        "#EXTM3U x-tvg-url=\"http://e/a.xml, http://e/b.xml\"\r\n#EXTINF")
 
+(* NIST SP 800-38A, F.2.1, and its blocks' padding as openssl adds it. *)
+let key = "\x2b\x7e\x15\x16\x28\xae\xd2\xa6\xab\xf7\x15\x88\x09\xcf\x4f\x3c"
+let vector = String.init 16 Char.chr
+
+let deciphered text ~size =
+  match Channels.Cipher.create ~key ~vector with
+  | None -> Alcotest.fail "no cipher"
+  | Some cipher ->
+      let rec go from =
+        if from >= String.length text then [ Channels.Cipher.finish cipher ]
+        else
+          let size = Int.min size (String.length text - from) in
+          let plain = Channels.Cipher.add cipher (String.sub text from size) in
+          plain :: go (from + size)
+      in
+      String.concat "" (go 0)
+
+let enciphered text =
+  let module Cbc = Mirage_crypto.AES.CBC in
+  let padding = 16 - (String.length text mod 16) in
+  Cbc.encrypt ~key:(Cbc.of_secret key) ~iv:vector
+    (text ^ String.make padding (Char.chr padding))
+
+let cipher_of_the_standard () =
+  let plain = "\x6b\xc1\xbe\xe2\x2e\x40\x9f\x96\xe9\x3d\x7e\x11\x73\x93\x17\x2a"
+  and secret =
+    "\x76\x49\xab\xac\x81\x19\xb2\x46\xce\xe9\x8e\x9b\x12\xe9\x19\x7d"
+  in
+  check_text "a block of it" secret (String.sub (enciphered plain) 0 16);
+  check_text "read" plain (deciphered (enciphered plain) ~size:7);
+  check_text "cut short, all before its last block is whole" plain
+    (deciphered (secret ^ String.make 16 'x') ~size:32);
+  Alcotest.(check bool)
+    "a key that is not one" true
+    (Option.is_none (Channels.Cipher.create ~key:"short" ~vector))
+
+let cipher_in_pieces =
+  QCheck2.Test.make ~name:"a segment deciphered, however it comes" ~count:500
+    QCheck2.Gen.(pair (string_size (int_range 0 200)) (int_range 1 70))
+    (fun (text, size) -> String.equal text (deciphered (enciphered text) ~size))
+
 let () =
   let case name f = Alcotest.test_case name `Quick f in
   Alcotest.run "channels"
@@ -351,6 +392,8 @@ let () =
         [
           case "a broadcast" broadcasts;
           case "enciphered" ciphers;
+          case "deciphered" cipher_of_the_standard;
+          QCheck_alcotest.to_alcotest cipher_in_pieces;
           case "refused" protected;
           case "variants" choices;
         ] );

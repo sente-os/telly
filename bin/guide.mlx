@@ -282,7 +282,8 @@ let about { channel; program } =
     | "" -> []
     | text -> "" :: Text.wrapped ~columns:60 text)
 
-(* The program chosen, in a line; a tip has the rest of it. *)
+(* The program chosen, in a line that ends before the window's resize knob; a
+   tip has the rest of it. *)
 let draw_detail ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
   match chosen with
   | None -> []
@@ -293,18 +294,19 @@ let draw_detail ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
         ^ (match day ~now program.start with "Today" -> "" | day -> day ^ " ")
         ^ times program
       in
-      let right = width -. (em *. 0.6) in
-      let left = em *. 0.6 in
-      let until = right -. Drawing.text_width ~size:em when_ -. gap in
-      let room = Float.max 0. (until -. left) in
+      let left = em *. 0.6 and right = width -. (em *. 2.) in
+      let placed = Drawing.text_width ~size:em when_ in
+      let room = Float.max 0. (right -. left -. gap -. placed) in
       let wide =
         Float.min room (Drawing.text_width ~bold:true ~size:em program.title)
       in
-      let rest = room -. wide -. gap in
+      let at = left +. wide +. gap in
+      let described = at +. placed +. gap in
+      let rest = right -. described in
       [
         Drawing.text ~bold:true ~within:room Panel_text ~size:em { x = left; y }
           program.title;
-        Drawing.text ~align:Right muted ~size:em { x = right; y } when_;
+        Drawing.text muted ~size:em { x = at; y } when_;
         Drawing.area
           { left = 0.; top = 0.; right = width; bottom = height }
           cell;
@@ -313,8 +315,7 @@ let draw_detail ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
       if Float.compare rest (em *. 4.) < 0 then []
       else
         [
-          Drawing.text ~within:rest Panel_text ~size:em
-            { x = left +. wide +. gap; y }
+          Drawing.text ~within:rest Panel_text ~size:em { x = described; y }
             (Text.one_line program.description);
         ]
 
@@ -389,7 +390,7 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
   let watch = function
     | Cell { channel; _ } | Channel channel -> on_watch channel
   in
-  (* How many half hours are seen, once it is drawn. *)
+  (* How many half hours are seen, once the grid has a size. *)
   let across = ref 10 in
   let end_ =
     R.create_memo ~equals:Ptime.equal (fun () ->
@@ -470,7 +471,7 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
             Option.bind cell (fun { channel; _ } ->
                 nearest ~schedule:(R.get schedule) channel (R.get now))))
   in
-  let on_key : Canvas.key -> unit = function
+  let on_key : Key.t -> unit = function
     | Left -> go_program (-1)
     | Right -> go_program 1
     | Up -> go_row (-1)
@@ -479,7 +480,7 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
     | Page_down -> go_row 8
     | Home -> to_now ()
     | Enter -> Option.iter (fun cell -> on_watch cell.channel) (chosen ())
-    | End | Backspace | Delete | Typed _ | Command _ -> ()
+    | End | Escape | Backspace | Delete | Char _ | Command _ -> ()
   in
   (* Another day at the same time of it, as far as the schedules go: the small
      hours after the last are the night of the one before. *)
@@ -539,11 +540,10 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
              let rows = R.get rows and schedule = R.get schedule in
              let from = from () and now = R.get now in
              let chosen = chosen () and watched = R.get watched in
-             fun ({ em; width; _ } as size : Drawing.size) ->
-               across :=
-                 Int.max 2
-                   (Float.to_int (((width /. em) -. names) /. hour *. 2.));
-               draw ~rows ~schedule ~from ~now ~chosen ~watched ~logo size))
+             draw ~rows ~schedule ~from ~now ~chosen ~watched ~logo))
+      ~on_size:(fun ({ em; width; _ } : Drawing.size) ->
+        across :=
+          Int.max 2 (Float.to_int (((width /. em) -. names) /. hour *. 2.)))
       ~visible:
         (Derived
            (fun () ->
@@ -571,11 +571,12 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
   <Window
     title=("Guide \u{2013} " ^ name ())
     size=(80., 40.)
+    document=true
     margin=No_spacing
     shortcuts=[
-                (Window.Escape, close);
-                (Command Left_arrow, earlier);
-                (Command Right_arrow, later);
+                (Key.Escape, close);
+                (Command Left, earlier);
+                (Command Right, later);
               ]
     on_close=close>
     <Show when_=(not (none ()))>

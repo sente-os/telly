@@ -78,7 +78,7 @@ type television = {
   stop : unit -> unit;
 }
 
-let television ~player ~mono_clock =
+let television ~player ~web ~mono_clock =
   let watched, set_watched = R.create_signal None in
   let phase, set_phase = R.create_signal Off in
   let picture, set_picture = R.create_signal None in
@@ -101,14 +101,20 @@ let television ~player ~mono_clock =
     App.fork (fun () ->
         Eio.Fiber.first
           (fun () ->
-            let said = Tuner.watch player ~mono_clock channel in
+            let said =
+              Tuner.watch player ~web ~now:Ptime_clock.now ~mono_clock channel
+            in
             Player.stop player;
             R.batch (fun () ->
                 R.set set_picture None;
                 R.set set_phase
                   (match said with
                   | Ok () -> Lost "It has ended."
-                  | Error (#Tuner.error as e) -> Lost (Tuner.error_to_string e))))
+                  | Error (#Tuner.error as e) ->
+                      let why = Tuner.error_to_string e in
+                      Logging.warn (fun m ->
+                          m "lost the channel %s: %s" channel.Playlist.name why);
+                      Lost why)))
           (fun () -> Eio.Promise.await left))
   in
   App.fork (fun () ->
@@ -179,7 +185,7 @@ let playlists_window ~playlists ~fetch_of ~add ~use ~remove ~close =
     title="Playlists"
     size=(48., 0.)
     resizable=false
-    shortcuts=[ (Window.Escape, close) ]
+    shortcuts=[ (Key.Escape, close) ]
     on_drop=(List.iter add)
     on_close=close>
     <For key=(fun p -> p.source.Store.address) each=(R.get playlists)>tile</For>
@@ -261,7 +267,9 @@ let listings ~store ~domains ~playlists =
         | Ok found ->
             R.update set_schedule (fun known -> Schedule.add known found)
         | Error (`Gzip why) ->
-            prerr_endline ("Telly could not read " ^ address ^ ": " ^ why))
+            Logging.warn (fun m ->
+                m "could not read the schedule from %s: %s"
+                  (Logging.place address) why))
   in
   App.fork (fun () ->
       let rec next () =
@@ -295,7 +303,7 @@ let listings ~store ~domains ~playlists =
   in
   { schedule; is_reading = (fun () -> R.get reading > 0); ask }
 
-let telly ~store ~player ~mono_clock ~domains =
+let telly ~store ~web ~player ~mono_clock ~domains =
   let sources, set_sources = R.create_signal (Store.sources store) in
   let read source =
     let text = Option.value (Store.kept store source) ~default:"" in
@@ -449,21 +457,18 @@ let telly ~store ~player ~mono_clock ~domains =
         Playlist.search (R.get query) here)
   in
   let { watched; phase; picture; watch; stop } =
-    television ~player ~mono_clock
+    television ~player ~web ~mono_clock
   in
   let selected, set_selected = R.create_signal None in
-  let volume_text, set_volume_text = Setting.text "Volume" ~default:"0.8" in
-  let volume () =
-    Float.max 0.
-      (Float.min 1.
-         (Option.value (float_of_string_opt (R.get volume_text)) ~default:0.8))
-  in
+  let kept_volume, keep_volume = Setting.number "Volume" ~default:0.8 in
+  let volume () = Float.max 0. (Float.min 1. (R.get kept_volume)) in
   R.create_effect (fun () -> Player.set_volume player (volume ()));
   let set_volume v =
-    match set_volume_text (Printf.sprintf "%.3f" v) with
+    match keep_volume v with
     | Ok () -> ()
     | Error (`Setting _ as e) ->
-        prerr_endline ("Telly: " ^ Setting.error_to_string e)
+        Logging.warn (fun m ->
+            m "could not keep the volume: %s" (Setting.error_to_string e))
   in
   let loud = ref 0.8 in
   let mute () =
@@ -511,7 +516,9 @@ let telly ~store ~player ~mono_clock ~domains =
     match keep shown with
     | Ok () -> ()
     | Error (`Setting _ as e) ->
-        prerr_endline ("Telly: " ^ Setting.error_to_string e)
+        Logging.warn (fun m ->
+            m "could not keep what the window shows: %s"
+              (Setting.error_to_string e))
   in
   let guiding, set_guiding = R.create_signal ~equals:Bool.equal false in
   let listing, set_listing = R.create_signal ~equals:Bool.equal false in
@@ -635,29 +642,17 @@ let telly ~store ~player ~mono_clock ~domains =
       ~on_watch ~on_star:star ~on_space:toggle ()
   in
   let none () = List.is_empty (R.get shown) in
-  let pressed, set_pressed = R.create_signal None in
-  let on_control button =
-    R.set set_pressed (Some button);
-    match button with
-    | Controls.Previous -> step (-1) ()
-    | Toggle -> toggle ()
+  let on_control : Media_buttons.button -> unit = function
+    | Previous -> step (-1) ()
+    | Play_pause | Stop -> toggle ()
     | Next -> step 1 ()
   in
-  let control_tip = function
-    | Controls.Previous -> "Previous channel"
-    | Toggle -> "Watch or stop"
-    | Next -> "Next channel"
-  in
-  let controls =
-    Canvas.make ~width:(Const Controls.width)
-      ~height:(Const (fun _size -> Controls.height))
-      ~grows:(Const Canvas.Fixed)
-      ~draw:
-        (Derived
-           (fun () -> Controls.draw ~on:(is_on ()) ~pressed:(R.get pressed)))
-      ~on_press:on_control
-      ~on_release:(fun () -> R.set set_pressed None)
-      ~tip:control_tip ()
+  let controls () =
+    <Media_buttons
+      state=(if is_on () then Playing else Stopped)
+      buttons=[ Previous; Play_pause; Next ]
+      on_press=on_control
+    />
   in
   let sound =
     [
@@ -681,14 +676,14 @@ let telly ~store ~player ~mono_clock ~domains =
   in
   let channel_menu =
     <Menu title="Channel">
-      <Menu.Item shortcut=(Menu.Command 'p') on_click=toggle>
+      <Menu.Item shortcut=(Key.Command (Char 'p')) on_click=toggle>
         (if is_on () then "Stop" else "Watch")
       </Menu.Item>
       <Menu.Item on_click=(step (-1))>"Previous channel"</Menu.Item>
       <Menu.Item on_click=(step 1)>"Next channel"</Menu.Item>
       <Menu.Separator />
       <Menu.Item
-        shortcut=(Menu.Command 'd')
+        shortcut=(Key.Command (Char 'd'))
         checked=(current_is_favorite ())
         enabled=(Option.is_some (current ()))
         on_click=star_current>
@@ -696,13 +691,13 @@ let telly ~store ~player ~mono_clock ~domains =
       </Menu.Item>
       <Menu.Separator />
       <Menu.Item
-        shortcut=(Menu.Command 'm')
+        shortcut=(Key.Command (Char 'm'))
         checked=(Float.compare (volume ()) 0. <= 0)
         on_click=mute>
         "Mute"
       </Menu.Item>
       <Menu.Item
-        shortcut=(Menu.Shift_command 'f')
+        shortcut=(Key.Shift_command (Char 'f'))
         checked=(R.get full)
         on_click=fill_screen>
         "Full screen"
@@ -712,20 +707,20 @@ let telly ~store ~player ~mono_clock ~domains =
   let view_menu =
     <Menu title="View">
       <Menu.Item
-        shortcut=(Menu.Command '1')
+        shortcut=(Key.Command (Char '1'))
         checked=(R.get has_groups)
         on_click=(fun () -> show keep_groups (not (R.get has_groups)))>
         "Groups"
       </Menu.Item>
       <Menu.Item
-        shortcut=(Menu.Command '2')
+        shortcut=(Key.Command (Char '2'))
         checked=(R.get has_channels)
         on_click=(fun () -> show keep_channels (not (R.get has_channels)))>
         "Channels"
       </Menu.Item>
       <Menu.Separator />
       <Menu.Item
-        shortcut=(Menu.Command 'g')
+        shortcut=(Key.Command (Char 'g'))
         checked=(R.get guiding)
         enabled=(has_guide ())
         on_click=(fun () -> R.update set_guiding not)>
@@ -736,10 +731,13 @@ let telly ~store ~player ~mono_clock ~domains =
   let playlist_menu =
     <Menu title="Playlist">
       <Menu.Item
-        shortcut=(Menu.Command 'o') on_click=(fun () -> R.set set_listing true)>
+        shortcut=(Key.Command (Char 'o'))
+        on_click=(fun () ->
+                     R.set set_listing true;
+                     Window.to_front listing)>
         "Playlists…"
       </Menu.Item>
-      <Menu.Item shortcut=(Menu.Command 'r') on_click=refresh_all>
+      <Menu.Item shortcut=(Key.Command (Char 'r')) on_click=refresh_all>
         "Refresh"
       </Menu.Item>
     </Menu>
@@ -793,9 +791,9 @@ let telly ~store ~player ~mono_clock ~domains =
   in
   let shortcuts =
     [
-      (Window.Command (Char 'f'), find);
-      (Command Up_arrow, step (-1));
-      (Command Down_arrow, step 1);
+      (Key.Command (Char 'f'), find);
+      (Command Up, step (-1));
+      (Command Down, step 1);
     ]
   in
   <Window
@@ -815,7 +813,7 @@ let telly ~store ~player ~mono_clock ~domains =
         view
         <Column margin=Small>
           <Row>
-            controls
+            (controls ())
             <Column spacing=No_spacing>
               <Label truncate=true fill=true>(status ())</Label>
               <Show when_=(not (String.equal (next ()) ""))>
@@ -856,22 +854,18 @@ let telly ~store ~player ~mono_clock ~domains =
           ~on_key:(function
             | Up -> step (-1) ()
             | Down -> step 1 ()
-            | Typed ' ' -> toggle ()
-            | Typed 'f' -> close ()
-            | Typed 'm' -> mute ()
+            | Char ' ' -> toggle ()
+            | Char 'f' -> close ()
+            | Char 'm' -> mute ()
             | Left -> set_volume (Float.max 0. (volume () -. 0.05))
             | Right -> set_volume (Float.min 1. (volume () +. 0.05))
-            | Page_up | Page_down | Home | End | Enter | Backspace | Delete
-            | Typed _ | Command _ ->
+            | Page_up | Page_down | Home | End | Enter | Escape | Backspace
+            | Delete | Char _ | Command _ ->
                 ())
           ()
       in
       let shortcuts =
-        [
-          (Window.Escape, close);
-          (Command Up_arrow, step (-1));
-          (Command Down_arrow, step 1);
-        ]
+        [ (Key.Escape, close); (Command Up, step (-1)); (Command Down, step 1) ]
       in
       <Window
         full_screen=true
@@ -885,18 +879,24 @@ let telly ~store ~player ~mono_clock ~domains =
       View.focus whole)
 
 let () =
+  Log.setup ();
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let mono_clock = Eio.Stdenv.mono_clock env in
-  App.main ~id:signature
-    ~about:
-      {
-        name = "Telly";
-        version = "0.1.0";
-        description = "Live television over the internet.";
-        maker = "Sente";
-        since = 2026;
-      } (fun () ->
-      let store = Store.make () in
-      let player = Player.create ~sw in
-      telly ~store ~player ~mono_clock ~domains:(Eio.Stdenv.domain_mgr env))
+  let about =
+    {
+      App.name = "Telly";
+      version = "0.2.0";
+      description = "Live television over the internet.";
+      maker = "Sente";
+      since = 2026;
+    }
+  in
+  let web =
+    Guitype_web.create ~sw ~net:(Eio.Stdenv.net env) ~mono_clock ~about
+  in
+  App.main ~id:signature ~about (fun () ->
+      let store = Store.make web in
+      let player = Player.create () in
+      App.fork (fun () -> Player.run player);
+      telly ~store ~web ~player ~mono_clock ~domains:(Eio.Stdenv.domain_mgr env))
