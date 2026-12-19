@@ -43,10 +43,11 @@ let half_hours ~em ~from ~width =
        (Float.to_int ((width -. (em *. names)) /. (em *. hour /. 2.)) + 1))
     (fun i -> Clock.later from (i * Clock.half_hour))
 
-let day ~now t =
-  let name = Clock.day t in
-  if String.equal name (Clock.day now) then "Today"
-  else if String.equal name (Clock.day (Clock.later now 86_400)) then "Tomorrow"
+let day ~zone ~now t =
+  let name = Clock.day ~zone t in
+  if String.equal name (Clock.day ~zone now) then "Today"
+  else if String.equal name (Clock.day ~zone (Clock.later now 86_400)) then
+    "Tomorrow"
   else name
 
 let same_step a b =
@@ -60,7 +61,7 @@ let step_tip = function
   | Later -> "Later"
 
 (* The day between two arrows, over the names, and then the hours. *)
-let draw_strip ~from ~now ~hovered ~can
+let draw_strip ~zone ~from ~now ~hovered ~can
     ({ em; width; height; _ } : Drawing.size) =
   let y = height /. 2. in
   let inset = Float.round (em *. 0.3) in
@@ -94,7 +95,7 @@ let draw_strip ~from ~now ~hovered ~can
   @ part Day ~left:(inset +. side) ~right:(right -. side)
       (fun (at : Drawing.point) ink ->
         let mark = em *. 0.3 and gap = em *. 0.5 in
-        let name = day ~now from in
+        let name = day ~zone ~now from in
         let within = right -. inset -. (2. *. side) -. (em *. 2.5) in
         let wide =
           Float.min within (Drawing.text_width ~bold:true ~size:em name)
@@ -115,7 +116,7 @@ let draw_strip ~from ~now ~hovered ~can
   @ List.concat_map
       (fun t ->
         let x = x_of ~em ~from t in
-        let time = Clock.time t and size = em *. 0.9 in
+        let time = Clock.time ~zone t and size = em *. 0.9 in
         let at : Drawing.point = { x = x +. (em *. 0.4); y } in
         upright x ~top:(height *. 0.6) ~bottom:height
           (Mixed (Panel, Panel_text, 0.4))
@@ -141,7 +142,7 @@ let draw_strip ~from ~now ~hovered ~can
     ]
 
 (* Its box, and what is written in it. *)
-let draw_cell ~em ~from ~now ~chosen ~width ~top cell =
+let draw_cell ~zone ~em ~from ~now ~chosen ~width ~top cell =
   let { program = { start; stop; title; _ } as program; _ } = cell in
   let left = Float.max (em *. names) (x_of ~em ~from start)
   and right = Float.min (width +. 1.) (x_of ~em ~from stop -. 2.) in
@@ -172,7 +173,9 @@ let draw_cell ~em ~from ~now ~chosen ~width ~top cell =
     else []),
     if Float.compare within (em *. 1.5) < 0 then []
     else
-      let time = Clock.time start ^ " \u{2013} " ^ Clock.time stop in
+      let time =
+        Clock.time ~zone start ^ " \u{2013} " ^ Clock.time ~zone stop
+      in
       let size = em *. 0.85 in
       let has_time =
         Float.compare (Drawing.text_width ~size time) within <= 0
@@ -216,7 +219,7 @@ let draw_channel ~watched ~logo ~size ~top (channel : Playlist.channel) =
         (Channel channel);
     ]
 
-let draw ~rows ~schedule ~from ~now ~chosen ~watched ~logo
+let draw ~zone ~rows ~schedule ~from ~now ~chosen ~watched ~logo
     ({ em; width; seen; _ } as size : Drawing.size) =
   let tall = em *. row in
   let seen = seen () in
@@ -247,7 +250,7 @@ let draw ~rows ~schedule ~from ~now ~chosen ~watched ~logo
                  && Ptime.is_earlier p.start ~than:until
                then
                  Some
-                   (draw_cell ~em ~from ~now ~chosen ~width ~top
+                   (draw_cell ~zone ~em ~from ~now ~chosen ~width ~top
                       { channel; program = p })
                else None)
              (Array.to_list (Schedule.programs schedule channel)))
@@ -267,15 +270,16 @@ let draw ~rows ~schedule ~from ~now ~chosen ~watched ~logo
       (fun (top, channel) -> draw_channel ~watched ~logo ~size ~top channel)
       places
 
-let times (p : Schedule.program) =
-  Clock.time p.start ^ " \u{2013} " ^ Clock.time p.stop
+let times ~zone (p : Schedule.program) =
+  Clock.time ~zone p.start ^ " \u{2013} " ^ Clock.time ~zone p.stop
 
-let about { channel; program } =
+let about ~zone { channel; program } =
   String.concat "\n"
     ([
        program.title;
        Printf.sprintf "%s, %s %s" channel.Playlist.name
-         (Clock.day program.start) (times program);
+         (Clock.day ~zone program.start)
+         (times ~zone program);
      ]
     @
     match Text.one_line program.description with
@@ -284,15 +288,17 @@ let about { channel; program } =
 
 (* The program chosen, in a line that ends before the window's resize knob; a
    tip has the rest of it. *)
-let draw_detail ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
+let draw_detail ~zone ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
   match chosen with
   | None -> []
   | Some ({ channel; program } as cell) ->
       let y = height /. 2. and gap = em *. 0.8 in
       let when_ =
         channel.name ^ ", "
-        ^ (match day ~now program.start with "Today" -> "" | day -> day ^ " ")
-        ^ times program
+        ^ (match day ~zone ~now program.start with
+          | "Today" -> ""
+          | day -> day ^ " ")
+        ^ times ~zone program
       in
       let left = em *. 0.6 and right = width -. (em *. 2.) in
       let placed = Drawing.text_width ~size:em when_ in
@@ -321,7 +327,7 @@ let draw_detail ~now ~chosen ({ em; width; height; _ } : Drawing.size) =
 
 (* In half hours, as far back as a schedule is kept. *)
 let earliest = -12
-let tip = function Channel _ -> "" | Cell cell -> about cell
+let tip ~zone = function Channel _ -> "" | Cell cell -> about ~zone cell
 
 (* Those of the channels that a schedule has. *)
 let listed ~schedule channels =
@@ -350,7 +356,7 @@ let half_hours_to ~now t =
   /. Float.of_int Clock.half_hour
   |> Float.to_int
 
-let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
+let window ~rows ~schedule ~now ~zone ~watched ~logo ~name ~on_watch ~close () =
   let shift, set_shift = R.create_signal ~equals:Int.equal 0 in
   let picked, set_picked = R.create_signal None in
   let hovered, set_hovered =
@@ -486,14 +492,16 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
      hours after the last are the night of the one before. *)
   let choose_day () =
     let now = R.get now in
-    let start day = Clock.later (Clock.midnight now) (day * 86_400) in
+    let start day = Clock.later (Clock.midnight ~zone now) (day * 86_400) in
     let dawn = Clock.later (R.get end_) (-6 * 3600) in
     let days =
       List.filter
         (fun day -> day = 0 || not (Ptime.is_later (start day) ~than:dawn))
         (List.init 7 Fun.id)
     in
-    match Dialog.menu [ List.map (fun i -> (day ~now (start i), i)) days ] with
+    match
+      Dialog.menu [ List.map (fun i -> (day ~zone ~now (start i), i)) days ]
+    with
     | None -> ()
     | Some 0 -> to_now ()
     | Some chosen ->
@@ -520,7 +528,7 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
       ~draw:
         (Derived
            (fun () ->
-             draw_strip ~from:(from ()) ~now:(R.get now)
+             draw_strip ~zone ~from:(from ()) ~now:(R.get now)
                ~hovered:(R.get hovered) ~can:(can ())))
       ~on_hover:(R.set set_hovered)
       ~on_press:(function
@@ -540,7 +548,7 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
              let rows = R.get rows and schedule = R.get schedule in
              let from = from () and now = R.get now in
              let chosen = chosen () and watched = R.get watched in
-             draw ~rows ~schedule ~from ~now ~chosen ~watched ~logo))
+             draw ~zone ~rows ~schedule ~from ~now ~chosen ~watched ~logo))
       ~on_size:(fun ({ em; width; _ } : Drawing.size) ->
         across :=
           Int.max 2 (Float.to_int (((width /. em) -. names) /. hour *. 2.)))
@@ -559,14 +567,15 @@ let window ~rows ~schedule ~now ~watched ~logo ~name ~on_watch ~close () =
                      bottom = top +. (em *. row);
                    })
                  at))
-      ~on_press:press ~on_double_press:watch ~on_key ~tip ()
+      ~on_press:press ~on_double_press:watch ~on_key ~tip:(tip ~zone) ()
   in
   let detail () =
     Canvas.make ~width:(Const 40.)
       ~height:(Const (fun _size -> 1.9))
       ~draw:
-        (Derived (fun () -> draw_detail ~now:(R.get now) ~chosen:(chosen ())))
-      ~tip:about ()
+        (Derived
+           (fun () -> draw_detail ~zone ~now:(R.get now) ~chosen:(chosen ())))
+      ~tip:(about ~zone) ()
   in
   <Window
     title=("Guide \u{2013} " ^ name ())

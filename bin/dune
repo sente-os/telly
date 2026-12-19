@@ -2,17 +2,9 @@
  (name telly)
  (libraries
   guitype
-  guitype.haiku
   guitype-web
-  channels
   stream
+  telly_screens
   eio
   eio_main
-  logs
-  eio.unix
-  mtime
-  ptime
-  ptime.clock.os
-  unix)
- (preprocess
-  (pps ppx_guitype)))
+  ptime.clock.os))

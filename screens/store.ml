@@ -2,7 +2,6 @@
    in its settings, and what it has fetched, in its cache. *)
 
 module Haiku = Guitype_haiku
-module Files = Guitype.Files
 module Web = Guitype_web
 
 type source = {
@@ -21,8 +20,15 @@ let first =
     enabled = true;
   }
 
+type download =
+  ?timeout:Mtime.Span.t ->
+  url:string ->
+  string ->
+  (Web.outcome, Web.error) result
+
 type t = {
-  web : Web.t;
+  download : download;
+  now : unit -> Ptime.t;
   settings : string;
   lists : string;
   logos : string;
@@ -33,11 +39,12 @@ let folder path =
   (match Sys.mkdir path 0o755 with () -> () | exception Sys_error _ -> ());
   path
 
-let make web =
-  let settings = folder (Filename.concat (Files.folder Settings) "Telly") in
-  let cache = folder (Filename.concat (Files.folder Cache) "Telly") in
+let make ~download ~now ~settings ~cache =
+  let settings = folder (Filename.concat settings "Telly") in
+  let cache = folder (Filename.concat cache "Telly") in
   {
-    web;
+    download;
+    now;
     settings;
     lists = folder (Filename.concat cache "Playlists");
     logos = folder (Filename.concat cache "Logos");
@@ -122,7 +129,7 @@ let fetch t source =
   if not (is_web source) then Ok ()
   else
     let path = fetched t.lists source.address in
-    match Web.download t.web ~url:source.address path with
+    match t.download ~url:source.address path with
     | Ok Fetched -> Ok ()
     | Ok Not_found -> Error "There is nothing at that address."
     | Error (`Download _ as e) -> Error (Web.error_to_string e)
@@ -154,7 +161,7 @@ let fetch_logo t =
   let first_at = Hashtbl.create 256 in
   fun address ->
     let path = fetched t.logos address in
-    match Web.download t.web ~url:address path with
+    match t.download ~url:address path with
     | Ok Not_found | Error (`Download _) -> false
     | Ok Fetched -> (
         match read path with
@@ -187,15 +194,13 @@ let schedule t address =
   let is_fresh () =
     match Unix.stat path with
     | { Unix.st_mtime; _ } ->
-        let age = Ptime.to_float_s (Ptime_clock.now ()) -. st_mtime in
+        let age = Ptime.to_float_s (t.now ()) -. st_mtime in
         Float.compare age 0. >= 0 && Float.compare age a_while < 0
     | exception Unix.Unix_error _ -> false
   in
   if is_fresh () then Some path
   else
-    match
-      Web.download t.web ~timeout:Mtime.Span.(2 * min) ~url:address path
-    with
+    match t.download ~timeout:Mtime.Span.(2 * min) ~url:address path with
     | Ok Fetched -> Some path
     | Ok Not_found | Error (`Download _) ->
         if Sys.file_exists path then Some path else None

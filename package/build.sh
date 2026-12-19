@@ -1,8 +1,8 @@
 #!/bin/bash
-NAME=telly VERSION=0.2.0 REVISION=1
-SUMMARY="Telly, live television over the internet"
-DESCRIPTION="Thousands of public channels from all over the world, or those \
-of any M3U playlist, with a guide to what is on them."
+NAME=telly VERSION=0.2.1 REVISION=1
+SUMMARY="An IPTV player"
+DESCRIPTION="Watch live television from around the world. Browse channels by \
+country, see what is on in the guide, and add M3U playlists of your own."
 CATEGORIES="video"
 LICENSE="MIT" COPYRIGHT="2026 Sente"
 HOMEPAGE="https://getsente.io"

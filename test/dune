@@ -14,3 +14,28 @@
  (name test_line)
  (modules test_line)
  (libraries stream guitype guitype-web eio eio_main ptime alcotest))
+
+(test
+ (name test_tuner)
+ (modules test_tuner)
+ (libraries channels stream eio eio.mock mtime alcotest))
+
+; The windows, on a screen that is text.
+
+(test
+ (name test_screens)
+ (modules test_screens)
+ (libraries
+  channels
+  stream
+  telly_screens
+  guitype
+  guitype-web
+  eio
+  eio_main
+  eio.mock
+  ptime
+  unix
+  alcotest)
+ (preprocess
+  (pps ppx_guitype)))

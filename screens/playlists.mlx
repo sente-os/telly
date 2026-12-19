@@ -1,0 +1,216 @@
+(* The playlists: what there is of each, and the window that lists them. *)
+
+open Guitype
+module R = Reactive
+module Playlist = Channels.Playlist
+
+(* A playlist, and its channels: none until it is read. *)
+type playlist = {
+  source : Store.source;
+  channels : Playlist.channel list;
+  schedules : string list;
+}
+
+(* How a playlist's last fetch went, when it has not just worked. *)
+type fetch = Fetching | Failed of string
+
+type t = {
+  all : playlist list R.accessor;
+  enabled : playlist list R.accessor;
+  fetch_of : string -> fetch option;  (** Of the playlist at an address. *)
+  add : string -> unit;  (** An address on the web, or a file. *)
+  use : string -> bool -> unit;
+  remove : string -> unit;
+  refresh_all : unit -> unit;
+}
+
+let name_of address =
+  let last =
+    match List.rev (String.split_on_char '/' address) with
+    | last :: _ ->
+        fst
+          (match String.index_opt last '?' with
+          | Some at -> (String.sub last 0 at, "")
+          | None -> (last, ""))
+    | [] -> ""
+  in
+  match Filename.remove_extension last with "" -> address | name -> name
+
+(* [on_leave] hears the address of one whose channels are to go. *)
+let make ~store ~on_leave =
+  let sources, set_sources = R.create_signal (Store.sources store) in
+  let read source =
+    let text = Option.value (Store.kept store source) ~default:"" in
+    {
+      source;
+      channels = Playlist.parse text;
+      schedules = Store.schedules source text;
+    }
+  in
+  let playlists, set_playlists =
+    R.create_signal (List.map read (R.get sources))
+  in
+  let reread source =
+    R.update set_playlists
+      (List.map (fun p ->
+           if String.equal p.source.Store.address source.Store.address then
+             read p.source
+           else p))
+  in
+  let fetches, set_fetches = R.create_signal [] in
+  let fetch_of address =
+    Option.map snd
+      (List.find_opt (fun (a, _) -> String.equal a address) (R.get fetches))
+  in
+  let set_fetch address fetch =
+    R.update set_fetches (fun all ->
+        let others =
+          List.filter (fun (a, _) -> not (String.equal a address)) all
+        in
+        match fetch with
+        | Some fetch -> (address, fetch) :: others
+        | None -> others)
+  in
+  let refresh (source : Store.source) =
+    set_fetch source.address (Some Fetching);
+    match Store.fetch store source with
+    | Ok () ->
+        R.batch (fun () ->
+            set_fetch source.address None;
+            reread source)
+    | Error why -> set_fetch source.address (Some (Failed why))
+  in
+  let refresh_all () =
+    List.iter
+      (fun (s : Store.source) ->
+        if s.enabled then App.fork (fun () -> refresh s))
+      (R.get sources)
+  in
+  let keep_sources sources =
+    R.set set_sources sources;
+    Store.keep_sources store sources;
+    R.update set_playlists (fun known ->
+        List.map
+          (fun (s : Store.source) ->
+            match
+              List.find_opt
+                (fun p -> String.equal p.source.Store.address s.address)
+                known
+            with
+            | Some p -> { p with source = s }
+            | None -> read s)
+          sources)
+  in
+  let use address enabled =
+    if not enabled then on_leave address;
+    keep_sources
+      (List.map
+         (fun (s : Store.source) ->
+           if String.equal s.address address then { s with enabled } else s)
+         (R.get sources));
+    if enabled then
+      List.iter
+        (fun (s : Store.source) ->
+          if String.equal s.address address then App.fork (fun () -> refresh s))
+        (R.get sources)
+  in
+  let add address =
+    let known =
+      List.exists
+        (fun (s : Store.source) -> String.equal s.address address)
+        (R.get sources)
+    in
+    if known then use address true
+    else
+      let source : Store.source =
+        { name = name_of address; address; enabled = true }
+      in
+      keep_sources (R.get sources @ [ source ]);
+      App.fork (fun () -> refresh source)
+  in
+  let remove address =
+    on_leave address;
+    set_fetch address None;
+    keep_sources
+      (List.filter
+         (fun (s : Store.source) -> not (String.equal s.address address))
+         (R.get sources))
+  in
+  let enabled =
+    R.create_memo ~equals:( == ) (fun () ->
+        List.filter (fun p -> p.source.Store.enabled) (R.get playlists))
+  in
+  { all = playlists; enabled; fetch_of; add; use; remove; refresh_all }
+
+let said t p =
+  match (p.source.Store.enabled, t.fetch_of p.source.address, p.channels) with
+  | false, _, _ -> "Disabled"
+  | true, Some Fetching, [] -> "Fetching the channels…"
+  | true, Some (Failed why), [] -> why
+  | true, _, [ _ ] -> "1 channel"
+  | true, _, channels -> Printf.sprintf "%d channels" (List.length channels)
+
+let delete t { Store.name; address; _ } =
+  if
+    Dialog.alert
+      ~text:(Printf.sprintf "Delete the playlist %s?" name)
+      ~buttons:[ ("Cancel", false); ("Delete", true) ]
+      ()
+  then t.remove address
+
+(* What a playlist's tile holds. *)
+let row t playlist =
+  let source () = (R.get playlist).source in
+  <Row>
+    <Column spacing=No_spacing>
+      <Tile.Name>(source ()).name</Tile.Name>
+      <Tile.Text>(source ()).address</Tile.Text>
+      <Tile.Text>(said t (R.get playlist))</Tile.Text>
+    </Column>
+    <Checkbox
+      checked=(source ()).enabled
+      on_toggle=(fun enabled -> t.use (source ()).address enabled)>
+      "Enabled"
+    </Checkbox>
+    <Button on_click=(fun () -> delete t (source ()))>"Delete"</Button>
+  </Row>
+
+(* As Bento's repositories: each a tile, and one to add. *)
+let window t ~close =
+  let adding, set_adding = R.create_signal "" in
+  let typed () = String.trim (R.get adding) in
+  let ready () =
+    Channels.Address.is_web (typed ())
+    && not
+         (List.exists
+            (fun p -> String.equal p.source.Store.address (typed ()))
+            (R.get t.all))
+  in
+  let choose () =
+    List.iter t.add (Dialog.open_files ~title:"Add playlist" ())
+  in
+  <Window
+    title="Playlists"
+    size=(48., 0.)
+    resizable=false
+    shortcuts=[ (Key.Escape, close) ]
+    on_drop=(List.iter t.add)
+    on_close=close>
+    <For key=(fun p -> p.source.Store.address) each=(R.get t.all)>
+      (fun playlist -> <Tile on_click=ignore>(row t playlist)</Tile>)
+    </For>
+    <Row>
+      <Text_field
+        label="New playlist:" text=(R.get adding) on_change=(R.set set_adding)
+      />
+      <Button on_click=choose>"Choose file…"</Button>
+      <Button
+        default=true
+        enabled=(ready ())
+        on_click=(fun () ->
+                     t.add (typed ());
+                     R.set set_adding "")>
+        "Add"
+      </Button>
+    </Row>
+  </Window>

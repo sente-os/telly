@@ -30,22 +30,22 @@
 (package
  (name telly)
  (allow_empty)
- (synopsis "Live television over the internet, for Haiku and air/OS")
+ (synopsis "An IPTV player for Haiku")
  (depends
   (ocaml
    (>= 5.5))
   (guitype
    (and
-    (>= 0.6.0)
-    (< 0.7.0)))
+    (>= 0.7.0)
+    (< 0.8.0)))
   (guitype-web
    (and
-    (>= 0.6.0)
-    (< 0.7.0)))
+    (>= 0.7.0)
+    (< 0.8.0)))
   (ppx_guitype
    (and
-    (>= 0.6.0)
-    (< 0.7.0)))
+    (>= 0.7.0)
+    (< 0.8.0)))
   (eio
    (>= 1.5))
   (eio_main

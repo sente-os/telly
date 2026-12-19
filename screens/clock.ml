@@ -1,16 +1,15 @@
-(* Times as they are said where the computer is. *)
+(* Times as they are said where the computer is: [zone] is how far it is now
+   from UTC. *)
 
-let here () = Option.value (Ptime_clock.current_tz_offset_s ()) ~default:0
-
-let time t =
+let time ~zone t =
   let _date, ((hour, minute, _second), _offset) =
-    Ptime.to_date_time ~tz_offset_s:(here ()) t
+    Ptime.to_date_time ~tz_offset_s:(zone ()) t
   in
   Printf.sprintf "%02d:%02d" hour minute
 
-let day t =
+let day ~zone t =
   let weekday =
-    match Ptime.weekday ~tz_offset_s:(here ()) t with
+    match Ptime.weekday ~tz_offset_s:(zone ()) t with
     | `Mon -> "Monday"
     | `Tue -> "Tuesday"
     | `Wed -> "Wednesday"
@@ -20,7 +19,7 @@ let day t =
     | `Sun -> "Sunday"
   in
   let (_year, month, day), _time =
-    Ptime.to_date_time ~tz_offset_s:(here ()) t
+    Ptime.to_date_time ~tz_offset_s:(zone ()) t
   in
   let month =
     match month with
@@ -53,6 +52,6 @@ let floor t =
 let later t seconds =
   Option.value (Ptime.add_span t (Ptime.Span.of_int_s seconds)) ~default:t
 
-let midnight t =
-  let date, _time = Ptime.to_date_time ~tz_offset_s:(here ()) t in
-  Option.value (Ptime.of_date ~tz_offset_s:(here ()) date) ~default:t
+let midnight ~zone t =
+  let date, _time = Ptime.to_date_time ~tz_offset_s:(zone ()) t in
+  Option.value (Ptime.of_date ~tz_offset_s:(zone ()) date) ~default:t
