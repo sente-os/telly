@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Telly is in OCaml: live television over the internet, for Haiku and air/OS,
+Telly is in OCaml: live television over the internet, for Haiku,
 on guitype.
 
 ## Commands
@@ -21,8 +21,12 @@ channels/  what is read, without the network: M3U playlists, HLS lists, their
            cipher, XMLTV schedules, and the names two lists call one channel
 stream/    a broadcast fetched and followed, over guitype-web's client, and
            decoded, in C++ over the Media Kit
-bin/       the program: its window, the Guide, and what it keeps
-test/      tests of channels/
+screens/   its windows: the channels and what is watched, the Guide, the
+           playlists, and what it keeps; given the player, the web, the clocks
+           and the folders
+bin/       the program: the windows, on this computer
+test/      tests: test_screens.mlx uses the windows with no display, and
+           test_tuner.ml follows a broadcast with no network or player
 package/   its package's recipe, for air/OS and Haiku
 ```
 

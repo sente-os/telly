@@ -1,0 +1,789 @@
+(* Telly with no network and a player that only listens, used as a person
+   would. *)
+
+open Guitype
+module Playlist = Channels.Playlist
+module Schedule = Channels.Schedule
+module Store = Telly_screens.Store
+module Playlists = Telly_screens.Playlists
+module Guide = Telly_screens.Guide
+
+(* What an address answers. *)
+type answer = Page of string | Missing | Fails of string | Later
+
+type world = {
+  web : (string, answer) Hashtbl.t;  (** An address not in it is missing. *)
+  asked : string list ref;  (** The addresses fetched, newest first. *)
+  mutable now : Ptime.t;
+  clock : Eio_mock.Clock.Mono.t;
+  folder : string;
+}
+
+type tv = {
+  screen : Headless.t;
+  world : world;
+  events : Stream.Player.event Eio.Stream.t;  (** What the player tells. *)
+  on : string list ref;  (** The channels being played: one, or none. *)
+  started : bool ref;  (** And not stopped since. *)
+  ends : (unit, Stream.Tuner.error) result Eio.Stream.t;
+  volume : float ref;
+}
+
+let at text =
+  match Ptime.of_rfc3339 text with
+  | Ok (t, _, _) -> t
+  | Error _ -> Alcotest.failf "%s is no time" text
+
+(* Two hours ahead of UTC: ten past two, on a Saturday. *)
+let noon = at "2026-12-19T12:10:00Z"
+let zone () = 7200
+
+let rec remove path =
+  if Sys.is_directory path then (
+    Array.iter
+      (fun name -> remove (Filename.concat path name))
+      (Sys.readdir path);
+    Sys.rmdir path)
+  else Sys.remove path
+
+let write path text =
+  Out_channel.with_open_bin path (fun file ->
+      Out_channel.output_string file text)
+
+let guide = "https://tv.example/guide.xml"
+
+let channels =
+  "#EXTM3U x-tvg-url=\"" ^ guide
+  ^ "\"\n\
+     #EXTINF:-1 tvg-id=\"news.uk\" group-title=\"News\",Daily News\n\
+     https://tv.example/news.m3u8\n\
+     #EXTINF:-1 tvg-id=\"world.uk\" group-title=\"News\",World News\n\
+     https://tv.example/world.m3u8\n\
+     #EXTINF:-1 group-title=\"Sport\",Sport One\n\
+     https://tv.example/sport.m3u8\n\
+     #EXTINF:-1,Harbour\n\
+     https://tv.example/harbour.m3u8\n"
+
+let programme channel start stop title text =
+  Printf.sprintf
+    "<programme start=\"%s00 +0000\" stop=\"%s00 +0000\" \
+     channel=\"%s\"><title>%s</title><desc>%s</desc></programme>"
+    start stop channel title text
+
+let programs =
+  "<tv><channel id=\"news.uk\"><display-name>Daily \
+   News</display-name></channel><channel id=\"world.uk\"><display-name>World \
+   News</display-name></channel>"
+  ^ String.concat ""
+      [
+        programme "news.uk" "202612191100" "202612191200" "Breakfast" "";
+        programme "news.uk" "202612191200" "202612191300" "Midday" "At noon.";
+        programme "news.uk" "202612191300" "202612191400" "Afternoon" "";
+        programme "news.uk" "202612201800" "202612202000" "Sunday film" "";
+        programme "world.uk" "202612191130" "202612191230" "Reports" "";
+        programme "world.uk" "202612191230" "202612191500" "Asia" "";
+      ]
+  ^ "</tv>"
+
+let first = Store.first.address
+
+let in_world ?(web = [ (first, Page channels); (guide, Page programs) ]) f =
+  Eio_main.run @@ fun _env ->
+  let folder = Filename.temp_dir "telly" "screens" in
+  List.iter
+    (fun name -> Sys.mkdir (Filename.concat folder name) 0o755)
+    [ "settings"; "cache" ];
+  Fun.protect ~finally:(fun () -> remove folder) @@ fun () ->
+  f
+    {
+      web = Hashtbl.of_seq (List.to_seq web);
+      asked = ref [];
+      now = noon;
+      clock = Eio_mock.Clock.Mono.make ();
+      folder;
+    }
+
+(* Apart, as the system has them: Telly has a "Playlists" in each. *)
+let settings world = Filename.concat world.folder "settings"
+let cache world = Filename.concat world.folder "cache"
+
+let download world ?timeout:_ ~url path =
+  world.asked := url :: !(world.asked);
+  match Option.value (Hashtbl.find_opt world.web url) ~default:Missing with
+  | Page text ->
+      write path text;
+      Ok Guitype_web.Fetched
+  | Missing -> Ok Guitype_web.Not_found
+  | Fails why -> Error (`Download why)
+  | Later -> Eio.Fiber.await_cancel ()
+
+let open_ world f =
+  let events = Eio.Stream.create 8 and ends = Eio.Stream.create 1 in
+  let on = ref [] and started = ref false and volume = ref Float.nan in
+  let player : Telly_screens.Main_window.player =
+    {
+      watch =
+        (fun (c : Playlist.channel) ->
+          started := true;
+          on := c.name :: !on;
+          Fun.protect
+            (fun () -> Eio.Stream.take ends)
+            ~finally:(fun () ->
+              on := List.filter (fun n -> not (String.equal n c.name)) !on));
+      stop = (fun () -> started := false);
+      set_volume = (fun v -> volume := v);
+      await = (fun () -> Eio.Stream.take events);
+    }
+  in
+  Headless.run
+    (Telly_screens.Main_window.make ~player ~download:(download world)
+       ~now:(fun () -> world.now)
+       ~zone ~mono_clock:world.clock
+       ~domains:(Eio_mock.Domain_manager.create ())
+       ~settings:(settings world) ~cache:(cache world))
+    (fun screen -> f { screen; world; events; on; started; ends; volume })
+
+let test ?web name f =
+  Alcotest.test_case name `Quick (fun () ->
+      in_world ?web (fun world -> open_ world f))
+
+let contains text part =
+  let long = String.length part in
+  let rec at i =
+    i + long <= String.length text
+    && (String.equal (String.sub text i long) part || at (i + 1))
+  in
+  at 0
+
+let shows screen text =
+  let all = Headless.screen screen in
+  if not (contains all text) then Alcotest.failf "%S is not in:\n%s" text all
+
+let hides screen text =
+  let all = Headless.screen screen in
+  if contains all text then Alcotest.failf "%S is in:\n%s" text all
+
+let texts = Alcotest.(check (list string))
+
+(* What was fetched since this was last asked, in its order. *)
+let fetched world =
+  let asked = List.rev !(world.asked) in
+  world.asked := [];
+  asked
+
+let serve world address answer = Hashtbl.replace world.web address answer
+
+(* Looks at it all again once the player has said what it has to. *)
+let tells t event =
+  Eio.Stream.add t.events event;
+  Headless.settle t.screen
+
+let ends t how =
+  Eio.Stream.add t.ends how;
+  Headless.settle t.screen
+
+let plays t expected =
+  texts "played" expected !(t.on);
+  Alcotest.(check bool) "the player" (not (List.is_empty expected)) !(t.started)
+
+(* Presses the star of the channel in that row of as many. *)
+let star t row ~of_ =
+  Headless.press_at t.screen ~x:0.97
+    ~y:((Float.of_int row +. 0.5) /. Float.of_int of_)
+
+let listed t = shows t.screen
+
+(* The playlists. *)
+
+let opens =
+  test "the channels of the first playlist are listed" (fun t ->
+      texts "fetched" [ first ] (fetched t.world);
+      shows t.screen {|window "Telly"|};
+      shows t.screen "Choose a channel to watch it.";
+      shows t.screen "> All channels (4)";
+      shows t.screen "- News (2)\n";
+      shows t.screen "- Others (1)\n";
+      listed t "Daily News News W World News News S Sport One";
+      plays t [];
+      Headless.select t.screen "News (2)";
+      listed t "World News";
+      hides t.screen "Sport One";
+      Headless.select t.screen "Others (1)";
+      listed t "Harbour";
+      hides t.screen "World News")
+
+let refreshes =
+  test "a playlist that fails says why, until it is fetched again"
+    ~web:[ (first, Fails "No answer.") ]
+    (fun t ->
+      shows t.screen {|paragraph "the download failed: No answer."|};
+      serve t.world first Missing;
+      Headless.press t.screen "Refresh";
+      shows t.screen {|paragraph "There is nothing at that address."|};
+      serve t.world first Later;
+      Headless.press t.screen "Refresh";
+      shows t.screen {|paragraph "Fetching the channels…"|};
+      serve t.world first (Page channels);
+      Headless.press t.screen "Refresh";
+      listed t "Daily News";
+      hides t.screen "Fetching")
+
+let stays =
+  Alcotest.test_case "the channels fetched before are there without a network"
+    `Quick (fun () ->
+      in_world @@ fun world ->
+      open_ world ignore;
+      serve world first (Fails "No answer.");
+      open_ world @@ fun t ->
+      listed t "Daily News";
+      hides t.screen "No answer")
+
+let mine = "https://mine.example/my%20list.m3u8?key=1"
+
+let one name =
+  Page
+    (Printf.sprintf "#EXTM3U\n#EXTINF:-1 group-title=\"Mine\",%s\nhttps://m/%s"
+       name name)
+
+let adds =
+  test "a playlist is added by its address" (fun t ->
+      Headless.press t.screen "Playlists…";
+      shows t.screen {|"4 channels"|};
+      shows t.screen {|button "Add" disabled|};
+      let typed = Headless.edit t.screen ~label:"New playlist:" in
+      typed "my list";
+      shows t.screen {|button "Add" disabled|};
+      typed first;
+      shows t.screen {|button "Add" disabled|};
+      typed ("  " ^ mine ^ " ");
+      hides t.screen {|button "Add" disabled|};
+      ignore (fetched t.world : string list);
+      serve t.world mine (Fails "No answer.");
+      Headless.press t.screen "Add";
+      texts "fetched, and no other" [ mine ] (fetched t.world);
+      shows t.screen {|field (New playlist:) ""|};
+      shows t.screen {|label "the download failed: No answer."|};
+      serve t.world mine (one "Mine TV");
+      Headless.press t.screen "Refresh";
+      shows t.screen {|"1 channel"|};
+      listed t "Mine TV";
+      shows t.screen "- Mine (1)";
+      shows t.screen "All channels (5)";
+      Headless.shortcut t.screen "Escape";
+      hides t.screen {|window "Playlists"|})
+
+let adds_file =
+  test "a playlist is added from a file" (fun t ->
+      let path = Filename.concat t.world.folder "home.m3u" in
+      write path "#EXTM3U\n#EXTINF:-1,Home TV\nhttps://home/1\n";
+      Headless.press t.screen "Playlists…";
+      Headless.press t.screen "Choose file…";
+      Headless.choose_files t.screen [];
+      hides t.screen "Home TV";
+      Headless.press t.screen "Choose file…";
+      Headless.choose_files t.screen [ path ];
+      shows t.screen {|"home"|};
+      listed t "Home TV";
+      texts "nothing is asked of the web for it" [ first ] (fetched t.world))
+
+(* The playlists alone, out of their tiles: what is in a tile cannot be pressed
+   without a screen, as the tile is pressed in its place. [f] is given the
+   names of the channels there are too, and the playlists left. *)
+let with_playlists name view f =
+  Alcotest.test_case name `Quick (fun () ->
+      in_world @@ fun world ->
+      let left = ref [] and names = ref (fun () -> []) in
+      Headless.run
+        (fun () ->
+          let kept =
+            Playlists.make
+              ~store:
+                (Store.make ~download:(download world)
+                   ~now:(fun () -> world.now)
+                   ~settings:(settings world) ~cache:(cache world))
+              ~on_leave:(fun address -> left := address :: !left)
+          in
+          (names :=
+             fun () ->
+               List.concat_map
+                 (fun (p : Playlists.playlist) ->
+                   List.map (fun (c : Playlist.channel) -> c.name) p.channels)
+                 (Reactive.get kept.enabled));
+          kept.refresh_all ();
+          <Window title="Test" on_close=(fun () -> ())>(view kept)</Window>)
+        (fun screen -> f world screen (fun () -> !names ()) left))
+
+let count what expected names =
+  Alcotest.(check int) what expected (List.length (names ()))
+
+let turns_off =
+  with_playlists "a playlist is turned off and on"
+    (fun kept ->
+      <Column>
+        <For
+          key=(fun (p : Playlists.playlist) -> p.source.address)
+          each=(Reactive.get kept.all)>
+          (fun playlist -> Playlists.row kept playlist)
+        </For>
+      </Column>)
+    (fun world screen names left ->
+      shows screen {|"4 channels"|};
+      count "at first" 4 names;
+      Headless.press screen "Enabled";
+      shows screen {|"Disabled"|};
+      count "off" 0 names;
+      texts "left" [ first ] !left;
+      ignore (fetched world : string list);
+      Headless.press screen "Enabled";
+      texts "fetched as it is turned on" [ first ] (fetched world);
+      count "on" 4 names;
+      Headless.press screen "Delete";
+      shows screen "Delete the playlist Free-TV?")
+
+let deletes =
+  with_playlists "a playlist is deleted once that is confirmed"
+    (fun kept ->
+      (* A button of another name than the answer's. *)
+      <Button on_click=(fun () -> Playlists.delete kept Store.first)>
+        "Ask"
+      </Button>)
+    (fun _world screen names left ->
+      Headless.press screen "Ask";
+      Headless.press screen "Cancel";
+      count "kept" 4 names;
+      Headless.press screen "Ask";
+      Headless.press screen "Delete";
+      count "deleted" 0 names;
+      texts "left" [ first ] !left)
+
+let keeps =
+  Alcotest.test_case "playlists and favorites are kept" `Quick (fun () ->
+      in_world @@ fun world ->
+      serve world mine (one "Mine TV");
+      ( open_ world @@ fun t ->
+        Headless.press t.screen "Playlists…";
+        Headless.edit t.screen ~label:"New playlist:" mine;
+        Headless.press t.screen "Add";
+        star t 1 ~of_:5 );
+      (* Haiku's format, which other systems do not write. *)
+      if
+        not
+          (Sys.file_exists
+             (List.fold_left Filename.concat (settings world)
+                [ "Telly"; "Favorites" ]))
+      then Alcotest.skip ();
+      open_ world @@ fun t ->
+      shows t.screen "Favorites (1)";
+      listed t "Mine TV")
+
+(* The channels. *)
+
+let searches =
+  test "channels are sought by the words of their names" (fun t ->
+      Headless.edit t.screen "NEWS d";
+      listed t "Daily News";
+      listed t "World News";
+      hides t.screen "Sport One";
+      Headless.edit t.screen "news daily";
+      hides t.screen "World News";
+      Headless.edit t.screen "opera";
+      shows t.screen {|paragraph "No channel's name has that in it."|};
+      Headless.edit t.screen "";
+      listed t "Sport One")
+
+let favorites =
+  test "a star makes a favorite" (fun t ->
+      Headless.select t.screen "Favorites";
+      shows t.screen {|paragraph "A channel's star makes it a favorite."|};
+      Headless.select t.screen "All channels (4)";
+      star t 2 ~of_:4;
+      plays t [];
+      Headless.select t.screen "Favorites (1)";
+      listed t "Sport One";
+      hides t.screen "Daily News";
+      Headless.press t.screen "Sport One";
+      Headless.press t.screen "Favorite";
+      shows t.screen "A channel's star makes it a favorite.";
+      shows t.screen "> Favorites\n")
+
+(* Two logos that are one picture, as a server that shows none gives, and one
+   of its own; and one damaged. *)
+let logos =
+  let png = "\x89PNG\r\n\x1a\n" in
+  let entry name =
+    Printf.sprintf "#EXTINF:-1 tvg-logo=\"https://l/%s\",%s\nhttps://c/%s\n"
+      name name name
+  in
+  test "logos are fetched once, and shown if they can be"
+    ~web:
+      [
+        ( first,
+          Page
+            ("#EXTM3U\n"
+            ^ String.concat "" (List.map entry [ "own"; "same"; "too"; "bad" ])
+            ) );
+        ("https://l/own", Page "own");
+        ("https://l/same", Page "none");
+        ("https://l/too", Page "none");
+        ("https://l/bad", Page (png ^ "cut sho"));
+      ]
+    (fun t ->
+      texts "each once"
+        [ "https://l/bad"; "https://l/own"; "https://l/same"; "https://l/too" ]
+        (List.sort String.compare
+           (List.filter
+              (String.starts_with ~prefix:"https://l/")
+              (fetched t.world)));
+      let file name =
+        List.fold_left Filename.concat (cache t.world)
+          [
+            "Telly";
+            "Logos";
+            Digest.to_hex (Digest.string ("https://l/" ^ name));
+          ]
+      in
+      shows t.screen ("- " ^ file "own");
+      List.iter
+        (fun name -> hides t.screen (file name))
+        [ "same"; "too"; "bad" ];
+      listed t "s same";
+      Headless.press t.screen "Refresh";
+      texts "kept" [ first ] (fetched t.world))
+
+(* What is watched. *)
+
+let picture : Stream.Player.event =
+  Picture { width = 2; height = 1; pixels = "abcdefgh" }
+
+let watches =
+  test "a channel is tuned in, then watched" (fun t ->
+      Headless.press t.screen "Sport One";
+      plays t [ "Sport One" ];
+      shows t.screen {|window "Sport One – Telly"|};
+      shows t.screen {|canvas "Sport One Tuning in…"|};
+      shows t.screen {|label "Sport One – Sport"|};
+      shows t.screen {|button "Pause"|};
+      tells t (State Opening);
+      shows t.screen "Tuning in…";
+      tells t picture;
+      hides t.screen "Tuning in…";
+      hides t.screen "It has sound alone.";
+      shows t.screen {|window "Sport One – Telly"|};
+      Headless.press t.screen "Stop";
+      plays t [];
+      shows t.screen {|window "Telly"|};
+      shows t.screen "Choose a channel to watch it.";
+      hides t.screen "Sport One – Sport";
+      Headless.press t.screen "Play";
+      plays t [ "Sport One" ];
+      shows t.screen "Tuning in…")
+
+let radio =
+  test "a channel with no picture says so" (fun t ->
+      Headless.press t.screen "Harbour";
+      tells t (State Playing);
+      shows t.screen {|canvas "Harbour It has sound alone."|})
+
+let fails =
+  test "a channel that fails says why, and is tried again" (fun t ->
+      Headless.press t.screen "Sport One";
+      tells t picture;
+      ends t (Error (`Line "Its server does not answer."));
+      plays t [];
+      shows t.screen {|canvas "Sport One Its server does not answer."|};
+      shows t.screen {|window "Telly"|};
+      shows t.screen {|button "Play"|};
+      Headless.press t.screen "Play";
+      plays t [ "Sport One" ];
+      shows t.screen "Tuning in…";
+      ends t (Error (`Hls `Protected));
+      shows t.screen "It is encrypted for its own players";
+      Headless.press t.screen "Harbour";
+      hides t.screen "encrypted";
+      ends t (Ok ());
+      shows t.screen {|canvas "Harbour It has ended."|})
+
+let steps =
+  test "the next channel takes the place of the last" (fun t ->
+      Headless.press t.screen "Next channel";
+      plays t [ "Daily News" ];
+      tells t picture;
+      Headless.press t.screen "Next";
+      plays t [ "World News" ];
+      shows t.screen {|canvas "World News Tuning in…"|};
+      Headless.shortcut t.screen "Alt+Up";
+      Headless.press t.screen "Previous";
+      plays t [ "Harbour" ];
+      Headless.press t.screen "Next channel";
+      plays t [ "Daily News" ];
+      Headless.select t.screen "News (2)";
+      Headless.press t.screen "Previous channel";
+      plays t [ "World News" ])
+
+let keys =
+  test "a channel is chosen by the keys" (fun t ->
+      List.iter (Headless.key t.screen) [ Down; Down; Down; Up ];
+      plays t [];
+      Headless.key t.screen Enter;
+      plays t [ "World News" ];
+      Headless.key t.screen (Char ' ');
+      plays t [];
+      Headless.key t.screen End;
+      Headless.key t.screen (Char ' ');
+      plays t [ "Harbour" ])
+
+let volume =
+  test "the sound is turned down, and off and on" (fun t ->
+      let is what expected =
+        Alcotest.(check (float 0.001)) what expected !(t.volume)
+      in
+      is "at first" 0.8;
+      Headless.slide t.screen 0.3;
+      is "moved" 0.3;
+      Headless.press t.screen "Mute";
+      is "off" 0.;
+      shows t.screen {|slider "0"|};
+      Headless.press t.screen "Mute";
+      is "as it was" 0.3)
+
+let full_screen =
+  test "the whole screen is left as it was entered" (fun t ->
+      Headless.press t.screen "Sport One";
+      (* So that the keys are the whole screen's. *)
+      Headless.press t.screen "Channels";
+      hides t.screen {|query ""|};
+      Headless.press t.screen "Full screen";
+      shows t.screen {|canvas "Telly On the full screen."|};
+      shows t.screen {|canvas "Sport One Tuning in…"|};
+      Headless.key t.screen Down;
+      plays t [ "Harbour" ];
+      shows t.screen {|canvas "Harbour Tuning in…"|};
+      Headless.key t.screen Left;
+      Alcotest.(check (float 0.001)) "quieter" 0.75 !(t.volume);
+      Headless.key t.screen (Char 'm');
+      Alcotest.(check (float 0.001)) "off" 0. !(t.volume);
+      Headless.key t.screen (Char ' ');
+      plays t [];
+      Headless.shortcut t.screen "Escape";
+      hides t.screen "On the full screen.";
+      Headless.double_press t.screen "Choose a channel to watch it.";
+      shows t.screen "On the full screen.";
+      Headless.key t.screen (Char 'f');
+      hides t.screen "On the full screen.")
+
+let panes =
+  test "the panes are hidden and shown" (fun t ->
+      Headless.press t.screen "Groups";
+      hides t.screen "All channels (4)";
+      Headless.press t.screen "Channels";
+      hides t.screen "Daily News";
+      Headless.shortcut t.screen "Alt+F";
+      shows t.screen {|query ""|};
+      listed t "Daily News";
+      Headless.press t.screen "Groups";
+      shows t.screen "All channels (4)")
+
+(* What is on. *)
+
+let on_now =
+  test "what is on is said, and what is next" (fun t ->
+      hides t.screen "Midday";
+      Headless.press t.screen "Daily News";
+      Alcotest.(check bool)
+        "its schedule is fetched" true
+        (List.mem guide (fetched t.world));
+      shows t.screen {|label "Daily News – Midday"|};
+      shows t.screen {|label "15:00  Afternoon"|};
+      listed t "W World News Reports";
+      t.world.now <- at "2026-12-19T13:00:00Z";
+      Eio_mock.Clock.Mono.advance t.world.clock;
+      Headless.settle t.screen;
+      shows t.screen {|label "Daily News – Afternoon"|};
+      shows t.screen {|label "20:00  Sunday film"|};
+      listed t "W World News Asia")
+
+let guides =
+  test "the guide is of the channels listed" (fun t ->
+      shows t.screen {|item "Guide" disabled|};
+      Headless.select t.screen "Sport (1)";
+      shows t.screen {|item "Guide" disabled|};
+      Headless.select t.screen "News (2)";
+      hides t.screen {|item "Guide" disabled|};
+      Headless.press t.screen "Guide";
+      shows t.screen {|window "Guide – News"|};
+      shows t.screen "Midday Daily News, 14:00 – 15:00 At noon.";
+      Headless.double_press t.screen "Asia";
+      plays t [ "World News" ];
+      Headless.shortcut t.screen "Escape";
+      hides t.screen {|window "Guide|};
+      Headless.press t.screen "Guide";
+      Headless.select t.screen "Sport (1)";
+      hides t.screen {|window "Guide|})
+
+let no_guide =
+  test "a schedule that cannot be had is asked for again" (fun t ->
+      serve t.world guide (Fails "It is not there.");
+      Headless.select t.screen "News (2)";
+      shows t.screen {|item "Guide" disabled|};
+      listed t "Daily News";
+      serve t.world guide (Page programs);
+      Headless.press t.screen "Daily News";
+      shows t.screen "Daily News – Midday")
+
+let schedules_kept =
+  Alcotest.test_case "a schedule is kept for six hours" `Quick (fun () ->
+      in_world @@ fun world ->
+      let look () =
+        open_ world @@ fun t ->
+        Headless.select t.screen "News (2)";
+        listed t "Midday";
+        List.mem guide (fetched world)
+      in
+      let aged hours =
+        let path =
+          List.fold_left Filename.concat (cache world)
+            [ "Telly"; "Schedules"; Digest.to_hex (Digest.string guide) ]
+        in
+        let time = Ptime.to_float_s noon -. (hours *. 3600.) in
+        Unix.utimes path time time
+      in
+      let check = Alcotest.(check bool) in
+      check "at first" true (look ());
+      aged 5.;
+      check "five hours later" false (look ());
+      aged 7.;
+      check "seven hours later" true (look ());
+      aged 7.;
+      serve world guide Missing;
+      check "or the old one, where there is none" true (look ()))
+
+(* The Guide alone, as its canvases are not the first there are beside the
+   channels. *)
+let in_guide name f =
+  Alcotest.test_case name `Quick (fun () ->
+      Eio_main.run @@ fun _env ->
+      let channels = Playlist.parse channels in
+      let reader =
+        Schedule.reader ~channels
+          ~from:(at "2026-12-19T00:00:00Z")
+          ~until:(at "2026-12-23T00:00:00Z")
+      in
+      Schedule.feed reader programs;
+      let schedule = Schedule.finish reader in
+      let watched = ref [] in
+      Headless.run
+        (fun () ->
+          Guide.window
+            ~rows:(Const (Guide.listed ~schedule channels))
+            ~schedule:(Const schedule) ~now:(Const noon) ~zone
+            ~watched:(Const None)
+            ~logo:(fun _ -> None)
+            ~name:(fun () -> "Test")
+            ~on_watch:(fun (c : Playlist.channel) ->
+              watched := c.name :: !watched)
+            ~close:ignore ())
+        (fun screen -> f screen watched))
+
+let guide_keys =
+  in_guide "the guide is gone through by the keys" (fun screen watched ->
+      let key = Headless.key screen in
+      let chosen = shows screen in
+      chosen "\"Midday Daily News, 14:00 – 15:00";
+      key Right;
+      chosen "\"Afternoon Daily News, 15:00 – 16:00";
+      key Down;
+      chosen "\"Asia World News, 14:30 – 17:00";
+      key Enter;
+      texts "watched" [ "World News" ] !watched;
+      key Up;
+      key Right;
+      key Right;
+      chosen "\"Sunday film Daily News, Tomorrow 20:00 – 22:00";
+      shows screen {|canvas "Tomorrow 19:00|};
+      key Home;
+      chosen "\"Midday Daily News";
+      shows screen {|canvas "Today 14:00 14:30|};
+      key Left;
+      chosen "\"Breakfast Daily News, 13:00 – 14:00";
+      shows screen {|canvas "Today 13:00|})
+
+let guide_times =
+  in_guide "the guide is turned to another time" (fun screen watched ->
+      shows screen {|canvas "Today 14:00 14:30 15:00 15:30"|};
+      Headless.shortcut screen "Alt+Right";
+      shows screen {|canvas "Today 16:00|};
+      Headless.shortcut screen "Alt+Left";
+      Headless.shortcut screen "Alt+Left";
+      shows screen {|canvas "Today 12:00|};
+      hides screen "Afternoon";
+      (* The day, between the arrows over the names. *)
+      Headless.point_at screen Pressed ~x:75. ~y:11.;
+      shows screen "- Today\n  - Tomorrow";
+      hides screen "Monday";
+      Headless.press screen "Tomorrow";
+      shows screen {|canvas "Tomorrow 12:00|};
+      for _ = 1 to 12 do
+        Headless.shortcut screen "Alt+Right"
+      done;
+      shows screen {|canvas "Tomorrow 20:00|};
+      Headless.press screen "Sunday film";
+      shows screen "Sunday film Daily News, Tomorrow 20:00 – 22:00";
+      for _ = 1 to 24 do
+        Headless.shortcut screen "Alt+Left"
+      done;
+      shows screen {|canvas "Today 08:00|};
+      texts "nothing was watched" [] !watched)
+
+let empty_list =
+  test "a playlist with no channels says so"
+    ~web:[ (first, Page "<html>hello</html>") ]
+    (fun t ->
+      texts "fetched" [ first ] (fetched t.world);
+      hides t.screen "Fetching the channels";
+      shows t.screen "No channels were found in the playlist.")
+
+let shared_schedule =
+  test "two playlists share a schedule" (fun t ->
+      let other =
+        "#EXTM3U x-tvg-url=\"" ^ guide
+        ^ "\"\n\
+           #EXTINF:-1 tvg-id=\"world.uk\" group-title=\"Two\",World News\n\
+           https://other/w\n"
+      in
+      serve t.world mine (Page other);
+      Headless.press t.screen "Playlists\u{2026}";
+      Headless.edit t.screen ~label:"New playlist:" mine;
+      Headless.press t.screen "Add";
+      Headless.select t.screen "News (2)";
+      listed t "World News Reports";
+      Headless.select t.screen "Two (1)";
+      listed t "World News Reports")
+
+let () =
+  Alcotest.run "screens"
+    [
+      ( "playlists",
+        [
+          opens;
+          refreshes;
+          stays;
+          adds;
+          adds_file;
+          turns_off;
+          deletes;
+          keeps;
+          empty_list;
+        ] );
+      ("channels", [ searches; favorites; logos; panes ]);
+      ("watching", [ watches; radio; fails; steps; keys; volume; full_screen ]);
+      ( "guide",
+        [
+          on_now;
+          guides;
+          shared_schedule;
+          no_guide;
+          schedules_kept;
+          guide_keys;
+          guide_times;
+        ] );
+    ]

@@ -1,5 +1,20 @@
 # Changes
 
+## 0.2.1 (2026-12-19)
+
+A recording stops at its end, and a broadcast goes on after a cut.
+
+### Fixed
+
+- A recording that has ended stops there: it was played again, five times,
+  and then said to be cut off. A broadcast goes on after each cut in it, such
+  as an advert's, from where it was.
+- Where a channel's sound is sent apart from its picture and one of them
+  stops, Telly says so.
+- A playlist with no channels says so, and not that they are being fetched.
+- The Guide has the programs of every playlist that names the same schedule,
+  not of the first alone.
+
 ## 0.2.0 (2026-12-16)
 
 Quitting while a channel plays is safe, and the set has a new icon.

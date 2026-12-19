@@ -1,5 +1,5 @@
 // What Tracker and Deskbar read of Telly: its signature, the one
-// bin/telly.mlx starts with, and its version.
+// bin/telly.ml starts with, and its version.
 
 resource app_signature "application/x-vnd.sente-telly";
 

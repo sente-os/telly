@@ -5,7 +5,12 @@ module Schedule = Channels.Schedule
 module Player = Stream.Player
 module Tuner = Stream.Tuner
 
-let signature = "application/x-vnd.sente-telly"
+type player = {
+  watch : Playlist.channel -> (unit, Tuner.error) result;
+  stop : unit -> unit;
+  set_volume : float -> unit;
+  await : unit -> Player.event;
+}
 
 (* What of the channels is listed. *)
 type place =
@@ -22,13 +27,6 @@ let same_place a b =
   | (Favorites | Every | Group _), _ -> false
 
 type phase = Off | Tuning | Watching | Lost of string  (** Why. *)
-
-(* A playlist, and its channels: none until it is read. *)
-type playlist = {
-  source : Store.source;
-  channels : Playlist.channel list;
-  schedules : string list;
-}
 
 let distinct channels =
   let seen = Hashtbl.create 1024 in
@@ -78,7 +76,7 @@ type television = {
   stop : unit -> unit;
 }
 
-let television ~player ~web ~mono_clock =
+let television ~(player : player) =
   let watched, set_watched = R.create_signal None in
   let phase, set_phase = R.create_signal Off in
   let picture, set_picture = R.create_signal None in
@@ -86,7 +84,7 @@ let television ~player ~web ~mono_clock =
   let stop () =
     !leave ();
     leave := ignore;
-    Player.stop player;
+    player.stop ();
     R.batch (fun () ->
         R.set set_phase Off;
         R.set set_picture None)
@@ -101,10 +99,8 @@ let television ~player ~web ~mono_clock =
     App.fork (fun () ->
         Eio.Fiber.first
           (fun () ->
-            let said =
-              Tuner.watch player ~web ~now:Ptime_clock.now ~mono_clock channel
-            in
-            Player.stop player;
+            let said = player.watch channel in
+            player.stop ();
             R.batch (fun () ->
                 R.set set_picture None;
                 R.set set_phase
@@ -119,7 +115,7 @@ let television ~player ~web ~mono_clock =
   in
   App.fork (fun () ->
       let rec see () =
-        (match Player.await player with
+        (match player.await () with
         | Picture { width; height; pixels } ->
             R.batch (fun () ->
                 R.set set_picture (Some (Picture.make ~width ~height pixels));
@@ -131,99 +127,13 @@ let television ~player ~web ~mono_clock =
       see ());
   { watched; phase; picture; watch; stop }
 
-(* How a playlist's last fetch went, when it has not just worked. *)
-type fetch = Fetching | Failed of string
-
-(* The playlists, as Bento's repositories: each a tile, and one to add. *)
-let playlists_window ~playlists ~fetch_of ~add ~use ~remove ~close =
-  let adding, set_adding = R.create_signal "" in
-  let typed () = String.trim (R.get adding) in
-  let ready () =
-    Channels.Address.is_web (typed ())
-    && not
-         (List.exists
-            (fun p -> String.equal p.source.Store.address (typed ()))
-            (R.get playlists))
-  in
-  let choose () = List.iter add (Dialog.open_files ~title:"Add playlist" ()) in
-  let said p =
-    match (p.source.Store.enabled, fetch_of p.source.address, p.channels) with
-    | false, _, _ -> "Disabled"
-    | true, Some Fetching, [] -> "Fetching the channels…"
-    | true, Some (Failed why), [] -> why
-    | true, _, [ _ ] -> "1 channel"
-    | true, _, channels -> Printf.sprintf "%d channels" (List.length channels)
-  in
-  let tile playlist =
-    let source () = (R.get playlist).source in
-    let delete () =
-      let { Store.name; address; _ } = source () in
-      if
-        Dialog.alert
-          ~text:(Printf.sprintf "Delete the playlist %s?" name)
-          ~buttons:[ ("Cancel", false); ("Delete", true) ]
-          ()
-      then remove address
-    in
-    <Tile on_click=ignore>
-      <Row>
-        <Column spacing=No_spacing>
-          <Tile.Name>(source ()).name</Tile.Name>
-          <Tile.Text>(source ()).address</Tile.Text>
-          <Tile.Text>(said (R.get playlist))</Tile.Text>
-        </Column>
-        <Checkbox
-          checked=(source ()).enabled
-          on_toggle=(fun enabled -> use (source ()).address enabled)>
-          "Enabled"
-        </Checkbox>
-        <Button on_click=delete>"Delete"</Button>
-      </Row>
-    </Tile>
-  in
-  <Window
-    title="Playlists"
-    size=(48., 0.)
-    resizable=false
-    shortcuts=[ (Key.Escape, close) ]
-    on_drop=(List.iter add)
-    on_close=close>
-    <For key=(fun p -> p.source.Store.address) each=(R.get playlists)>tile</For>
-    <Row>
-      <Text_field
-        label="New playlist:" text=(R.get adding) on_change=(R.set set_adding)
-      />
-      <Button on_click=choose>"Choose file…"</Button>
-      <Button
-        default=true
-        enabled=(ready ())
-        on_click=(fun () ->
-                     add (typed ());
-                     R.set set_adding "")>
-        "Add"
-      </Button>
-    </Row>
-  </Window>
-
-let name_of address =
-  let last =
-    match List.rev (String.split_on_char '/' address) with
-    | last :: _ ->
-        fst
-          (match String.index_opt last '?' with
-          | Some at -> (String.sub last 0 at, "")
-          | None -> (last, ""))
-    | [] -> ""
-  in
-  match Filename.remove_extension last with "" -> address | name -> name
-
 (* The time, as often as it says another minute. *)
-let clock ~mono_clock =
-  let now, set_now = R.create_signal ~equals:Ptime.equal (Ptime_clock.now ()) in
+let clock ~now:read ~mono_clock =
+  let now, set_now = R.create_signal ~equals:Ptime.equal (read ()) in
   App.fork (fun () ->
       let rec tick () =
         Eio.Time.Mono.sleep_span mono_clock Mtime.Span.(20 * s);
-        R.set set_now (Ptime_clock.now ());
+        R.set set_now (read ());
         tick ()
       in
       tick ());
@@ -239,17 +149,18 @@ type listings = {
   ask : Playlist.channel list -> unit;  (** What is on them. *)
 }
 
-let listings ~store ~domains ~playlists =
+let listings ~store ~now ~domains ~playlists =
   let schedule, set_schedule = R.create_signal ~equals:( == ) Schedule.empty in
   let reading, set_reading = R.create_signal ~equals:Int.equal 0 in
-  (* Each read whole when first asked for, for all its channels. *)
+  (* Each read whole when first asked for, for all its playlist's channels:
+     another playlist may name the same one. *)
   let asked = Hashtbl.create 16 in
   let queue = Eio.Stream.create Int.max_int in
-  let read (address, channels) =
+  let read ((address, playlist), channels) =
     match Store.schedule store address with
-    | None -> Hashtbl.remove asked address
+    | None -> Hashtbl.remove asked (address, playlist)
     | Some path -> (
-        let now = Ptime_clock.now () in
+        let now = now () in
         let found =
           Eio.Domain_manager.run domains (fun () ->
               match In_channel.with_open_bin path In_channel.input_all with
@@ -285,7 +196,7 @@ let listings ~store ~domains ~playlists =
       (fun (c : Playlist.channel) -> Hashtbl.replace is_asked c.address ())
       channels;
     List.iter
-      (fun p ->
+      (fun (p : Playlists.playlist) ->
         let here =
           List.filter
             (fun (c : Playlist.channel) -> Hashtbl.mem is_asked c.address)
@@ -294,125 +205,29 @@ let listings ~store ~domains ~playlists =
         if not (List.is_empty here) then
           List.iter
             (fun address ->
-              if not (Hashtbl.mem asked address) then (
-                Hashtbl.replace asked address ();
+              let schedule = (address, p.source.address) in
+              if not (Hashtbl.mem asked schedule) then (
+                Hashtbl.replace asked schedule ();
                 R.update set_reading succ;
-                Eio.Stream.add queue (address, p.channels)))
+                Eio.Stream.add queue (schedule, p.channels)))
             (Schedule.wanted p.schedules here))
       all
   in
   { schedule; is_reading = (fun () -> R.get reading > 0); ask }
 
-let telly ~store ~web ~player ~mono_clock ~domains =
-  let sources, set_sources = R.create_signal (Store.sources store) in
-  let read source =
-    let text = Option.value (Store.kept store source) ~default:"" in
-    {
-      source;
-      channels = Playlist.parse text;
-      schedules = Store.schedules source text;
-    }
-  in
-  let playlists, set_playlists =
-    R.create_signal (List.map read (R.get sources))
-  in
-  let reread source =
-    R.update set_playlists
-      (List.map (fun p ->
-           if String.equal p.source.Store.address source.Store.address then
-             read p.source
-           else p))
-  in
-  let fetches, set_fetches = R.create_signal [] in
-  let fetch_of address =
-    Option.map snd
-      (List.find_opt (fun (a, _) -> String.equal a address) (R.get fetches))
-  in
-  let set_fetch address fetch =
-    R.update set_fetches (fun all ->
-        let others =
-          List.filter (fun (a, _) -> not (String.equal a address)) all
-        in
-        match fetch with
-        | Some fetch -> (address, fetch) :: others
-        | None -> others)
-  in
-  let refresh (source : Store.source) =
-    set_fetch source.address (Some Fetching);
-    match Store.fetch store source with
-    | Ok () ->
-        R.batch (fun () ->
-            set_fetch source.address None;
-            reread source)
-    | Error why -> set_fetch source.address (Some (Failed why))
-  in
-  let refresh_all () =
-    List.iter
-      (fun (s : Store.source) ->
-        if s.enabled then App.fork (fun () -> refresh s))
-      (R.get sources)
-  in
+let make ~(player : player) ~download ~now:read_now ~zone ~mono_clock ~domains
+    ~settings ~cache () =
+  let store = Store.make ~download ~now:read_now ~settings ~cache in
   let place, set_place = R.create_signal Every in
-  let keep_sources sources =
-    R.set set_sources sources;
-    Store.keep_sources store sources;
-    R.update set_playlists (fun known ->
-        List.map
-          (fun (s : Store.source) ->
-            match
-              List.find_opt
-                (fun p -> String.equal p.source.Store.address s.address)
-                known
-            with
-            | Some p -> { p with source = s }
-            | None -> read s)
-          sources)
-  in
   let leave address =
     match R.get place with
     | Group { playlist; _ } when String.equal playlist address ->
         R.set set_place Every
     | Group _ | Every | Favorites -> ()
   in
-  let use address enabled =
-    if not enabled then leave address;
-    keep_sources
-      (List.map
-         (fun (s : Store.source) ->
-           if String.equal s.address address then { s with enabled } else s)
-         (R.get sources));
-    if enabled then
-      List.iter
-        (fun (s : Store.source) ->
-          if String.equal s.address address then App.fork (fun () -> refresh s))
-        (R.get sources)
-  in
-  let add address =
-    let known =
-      List.exists
-        (fun (s : Store.source) -> String.equal s.address address)
-        (R.get sources)
-    in
-    if known then use address true
-    else
-      let source : Store.source =
-        { name = name_of address; address; enabled = true }
-      in
-      keep_sources (R.get sources @ [ source ]);
-      App.fork (fun () -> refresh source)
-  in
-  let remove address =
-    leave address;
-    set_fetch address None;
-    keep_sources
-      (List.filter
-         (fun (s : Store.source) -> not (String.equal s.address address))
-         (R.get sources))
-  in
-  let every_playlist = playlists in
-  let playlists =
-    R.create_memo ~equals:( == ) (fun () ->
-        List.filter (fun p -> p.source.Store.enabled) (R.get every_playlist))
+  let ({ Playlists.enabled = playlists; fetch_of; add; refresh_all; _ } as kept)
+      =
+    Playlists.make ~store ~on_leave:leave
   in
   let favorites, set_favorites = R.create_signal (Store.favorites store) in
   let is_favorite =
@@ -435,7 +250,10 @@ let telly ~store ~web ~player ~mono_clock ~domains =
   in
   let every =
     R.create_memo ~equals:( == ) (fun () ->
-        distinct (List.concat_map (fun p -> p.channels) (R.get playlists)))
+        distinct
+          (List.concat_map
+             (fun (p : Playlists.playlist) -> p.channels)
+             (R.get playlists)))
   in
   let query, set_query = R.create_signal "" in
   let shown =
@@ -446,8 +264,8 @@ let telly ~store ~web ~player ~mono_clock ~domains =
           | Favorites -> List.filter is_favorite (R.get every)
           | Group { playlist; group } ->
               List.concat_map
-                (fun p ->
-                  if String.equal p.source.Store.address playlist then
+                (fun (p : Playlists.playlist) ->
+                  if String.equal p.source.address playlist then
                     List.filter
                       (fun (c : Playlist.channel) -> String.equal c.group group)
                       p.channels
@@ -456,13 +274,11 @@ let telly ~store ~web ~player ~mono_clock ~domains =
         in
         Playlist.search (R.get query) here)
   in
-  let { watched; phase; picture; watch; stop } =
-    television ~player ~web ~mono_clock
-  in
+  let { watched; phase; picture; watch; stop } = television ~player in
   let selected, set_selected = R.create_signal None in
   let kept_volume, keep_volume = Setting.number "Volume" ~default:0.8 in
   let volume () = Float.max 0. (Float.min 1. (R.get kept_volume)) in
-  R.create_effect (fun () -> Player.set_volume player (volume ()));
+  R.create_effect (fun () -> player.set_volume (volume ()));
   let set_volume v =
     match keep_volume v with
     | Ok () -> ()
@@ -536,8 +352,10 @@ let telly ~store ~web ~player ~mono_clock ~domains =
     | Lost why, _ -> words name why
     | Off, _ -> words "Telly" "Choose a channel to watch it."
   in
-  let now = clock ~mono_clock in
-  let { schedule; is_reading; ask } = listings ~store ~domains ~playlists in
+  let now = clock ~now:read_now ~mono_clock in
+  let { schedule; is_reading; ask } =
+    listings ~store ~now:read_now ~domains ~playlists
+  in
   R.create_effect (fun () ->
       let chosen = List.filter_map Fun.id [ R.get watched; R.get selected ] in
       ask
@@ -569,7 +387,7 @@ let telly ~store ~web ~player ~mono_clock ~domains =
     | None, _ | Some _, Off -> ""
     | Some c, (Tuning | Watching | Lost _) -> (
         match Schedule.after (R.get schedule) c (R.get now) with
-        | Some p -> Printf.sprintf "%s  %s" (Clock.time p.start) p.title
+        | Some p -> Printf.sprintf "%s  %s" (Clock.time ~zone p.start) p.title
         | None -> "")
   in
   let lines () =
@@ -590,8 +408,8 @@ let telly ~store ~web ~player ~mono_clock ~domains =
            value = Favorites;
          }
     :: List.concat_map
-         (fun p ->
-           Sidebar.Heading p.source.Store.name
+         (fun (p : Playlists.playlist) ->
+           Sidebar.Heading p.source.name
            :: List.map
                 (fun (group, n) ->
                   let name =
@@ -608,12 +426,15 @@ let telly ~store ~web ~player ~mono_clock ~domains =
   in
   let empty () =
     let fetches =
-      List.map (fun p -> fetch_of p.source.Store.address) (R.get playlists)
+      List.map
+        (fun (p : Playlists.playlist) -> fetch_of p.source.address)
+        (R.get playlists)
     in
     let failed =
       List.find_map
         (function
-          | Some (Failed why) -> Some why | Some Fetching | None -> None)
+          | Some (Playlists.Failed why) -> Some why
+          | Some Fetching | None -> None)
         fetches
     in
     match (String.trim (R.get query), R.get place, fetches, failed) with
@@ -621,7 +442,10 @@ let telly ~store ~web ~player ~mono_clock ~domains =
     | "", (Every | Group _), [], _ ->
         "Choose Playlists from the Playlist menu, to enable or add one."
     | "", (Every | Group _), _, Some why -> why
-    | "", (Every | Group _), _, None -> "Fetching the channels…"
+    | "", (Every | Group _), _, None ->
+        if List.for_all Option.is_none fetches then
+          "No channels were found in the playlist."
+        else "Fetching the channels…"
     | _, _, _, _ -> "No channel's name has that in it."
   in
   let detail () =
@@ -834,8 +658,7 @@ let telly ~store ~web ~player ~mono_clock ~domains =
     </Row>
   </Window>;
   Window.while_ listing (fun () ->
-      playlists_window ~playlists:every_playlist ~fetch_of ~add ~use ~remove
-        ~close:(fun () -> R.set set_listing false));
+      Playlists.window kept ~close:(fun () -> R.set set_listing false));
   let place_name () =
     match R.get place with
     | Every -> "All channels"
@@ -843,8 +666,8 @@ let telly ~store ~web ~player ~mono_clock ~domains =
     | Group { group; _ } -> if String.equal group "" then "Others" else group
   in
   Window.while_ guiding (fun () ->
-      Guide.window ~rows:guided ~schedule ~now ~watched ~logo ~name:place_name
-        ~on_watch
+      Guide.window ~rows:guided ~schedule ~now ~zone ~watched ~logo
+        ~name:place_name ~on_watch
         ~close:(fun () -> R.set set_guiding false)
         ());
   Window.while_ full (fun () ->
@@ -877,26 +700,3 @@ let telly ~store ~web ~player ~mono_clock ~domains =
         whole
       </Window>;
       View.focus whole)
-
-let () =
-  Log.setup ();
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let mono_clock = Eio.Stdenv.mono_clock env in
-  let about =
-    {
-      App.name = "Telly";
-      version = "0.2.0";
-      description = "Live television over the internet.";
-      maker = "Sente";
-      since = 2026;
-    }
-  in
-  let web =
-    Guitype_web.create ~sw ~net:(Eio.Stdenv.net env) ~mono_clock ~about
-  in
-  App.main ~id:signature ~about (fun () ->
-      let store = Store.make web in
-      let player = Player.create () in
-      App.fork (fun () -> Player.run player);
-      telly ~store ~web ~player ~mono_clock ~domains:(Eio.Stdenv.domain_mgr env))
