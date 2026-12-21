@@ -17,6 +17,13 @@ let about =
 
 let zone () = Option.value (Ptime_clock.current_tz_offset_s ()) ~default:0
 
+let system_folder which =
+  match Files.folder which with
+  | Ok path -> path
+  | Error e ->
+      prerr_endline (Files.error_to_string e);
+      exit 1
+
 let () =
   Log.setup ();
   Eio_main.run @@ fun env ->
@@ -26,7 +33,7 @@ let () =
     Guitype_web.create ~sw ~net:(Eio.Stdenv.net env) ~mono_clock ~about
   in
   App.main ~id:signature ~about (fun () ->
-      let settings = Files.folder Settings and cache = Files.folder Cache in
+      let settings = system_folder Settings and cache = system_folder Cache in
       let player = Player.create () in
       App.fork (fun () -> Player.run player);
       Telly_screens.Main_window.make
