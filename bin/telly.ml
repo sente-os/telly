@@ -9,7 +9,7 @@ let signature = "application/x-vnd.sente-telly"
 let about =
   {
     App.name = "Telly";
-    version = "0.2.1";
+    version = Version.number;
     description = "Live television over the internet.";
     maker = "Sente";
     since = 2026;

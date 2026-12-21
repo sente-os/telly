@@ -1,5 +1,15 @@
 # Changes
 
+## 0.2.3 (2026-12-21)
+
+A playlist opened while Telly runs brings it to the front.
+
+### Fixed
+
+- Telly comes to the front when a playlist is opened in it while it runs: it
+  stayed behind the program it was opened from.
+- About shows the version that is installed: it showed the one before.
+
 ## 0.2.2 (2026-12-21)
 
 Text sits where it should, and a system with no folder for settings is told of.
