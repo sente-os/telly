@@ -3,9 +3,8 @@ NAME=telly VERSION=0.2.3 REVISION=1
 SUMMARY="An IPTV player"
 DESCRIPTION="Watch live television from around the world. Browse channels by \
 country, see what is on in the guide, and add M3U playlists of your own."
-CATEGORIES="video"
 LICENSE="MIT" COPYRIGHT="2026 Sente"
-HOMEPAGE="https://getsente.io"
+HOMEPAGE="https://github.com/sente-os/telly https://getsente.io"
 . "$(dirname "$0")/../lib.sh"
 
 # Run from sente-os/packages, which has lib.sh: this folder is its
