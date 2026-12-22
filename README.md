@@ -11,7 +11,7 @@ schedule is known, and add M3U playlists of your own.
 [![licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 ![For Haiku](https://img.shields.io/badge/for-Haiku-f2cb5c)
 
-<p align="center"><img src="https://raw.githubusercontent.com/sente-os/packages/main/registry/telly/screenshot-1.png" width="820" alt="Telly playing a channel, beside the channels of its country"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/sente-os/packages/main/registry/telly/screenshot-1.png" width="820" alt="Telly playing a channel, beside the UK's channels"></p>
 
 ## Features
 
@@ -19,7 +19,7 @@ schedule is known, and add M3U playlists of your own.
 - **The Guide**: what is on each channel, hour by hour, where its schedule is known.
 - **Playlists**: channels come from M3U playlists, and you can add your own, by address or as a file.
 
-<p align="center"><img src="https://raw.githubusercontent.com/sente-os/packages/main/registry/telly/screenshot-2.png" width="820" alt="Telly's Guide: what is on each of Germany's channels, hour by hour"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/sente-os/packages/main/registry/telly/screenshot-2.png" width="820" alt="Telly's Guide: what is on each of the UK's channels, hour by hour"></p>
 
 ## Install
 
