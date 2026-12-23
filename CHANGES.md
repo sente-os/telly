@@ -1,13 +1,25 @@
 # Changes
 
-## 0.2.4 (2026-12-22)
+## 0.2.5 (2026-12-23)
 
-Its package links to its source.
+The list of groups can be dragged, and the search is as wide as the channels.
 
 ### Changed
 
-- The package names its repository on GitHub as its homepage first, which
-  HaikuDepot links to, and getsente.io second.
+- The list of groups can be made wider or narrower by the dotted line beside
+  it. Made too narrow for names, it folds to its icons, with a button on top
+  to open it again.
+- The search is the system's text field, with a magnifying glass in it, and as
+  wide as the channels.
+- The star of a favorite and the loudspeaker are drawn as in the other apps.
+
+## 0.2.4 (2026-12-22)
+
+Its link in HaikuDepot opens its source on GitHub.
+
+### Changed
+
+- Telly's link in HaikuDepot opens its page on GitHub, where its source is.
 
 ## 0.2.3 (2026-12-21)
 
@@ -21,7 +33,7 @@ A playlist opened while Telly runs brings it to the front.
 
 ## 0.2.2 (2026-12-21)
 
-Text sits where it should, and a system with no folder for settings is told of.
+Text stands in the middle of buttons and fields, whatever its font.
 
 ### Fixed
 

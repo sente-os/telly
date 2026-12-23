@@ -1,5 +1,5 @@
 #!/bin/bash
-NAME=telly VERSION=0.2.4 REVISION=1
+NAME=telly VERSION=0.2.5 REVISION=1
 SUMMARY="An IPTV player"
 DESCRIPTION="Watch live television from around the world. Browse channels by \
 country, see what is on in the guide, and add M3U playlists of your own."
