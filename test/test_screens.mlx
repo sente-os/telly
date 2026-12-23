@@ -380,15 +380,15 @@ let keeps =
 
 let searches =
   test "channels are sought by the words of their names" (fun t ->
-      Headless.edit t.screen "NEWS d";
+      Headless.edit t.screen ~label:"Search" "NEWS d";
       listed t "Daily News";
       listed t "World News";
       hides t.screen "Sport One";
-      Headless.edit t.screen "news daily";
+      Headless.edit t.screen ~label:"Search" "news daily";
       hides t.screen "World News";
-      Headless.edit t.screen "opera";
+      Headless.edit t.screen ~label:"Search" "opera";
       shows t.screen {|paragraph "No channel's name has that in it."|};
-      Headless.edit t.screen "";
+      Headless.edit t.screen ~label:"Search" "";
       listed t "Sport One")
 
 let favorites =
@@ -578,7 +578,7 @@ let panes =
       Headless.press t.screen "Channels";
       hides t.screen "Daily News";
       Headless.shortcut t.screen "Alt+F";
-      shows t.screen {|query ""|};
+      shows t.screen {|field (Search) ""|};
       listed t "Daily News";
       Headless.press t.screen "Groups";
       shows t.screen "All channels (4)")

@@ -3,6 +3,7 @@
 
 module R = Guitype.Reactive
 module Drawing = Guitype.Drawing
+module Sign = Guitype.Sign
 module Canvas = Guitype.Canvas
 module Color = Guitype.Color
 module Playlist = Channels.Playlist
@@ -13,16 +14,6 @@ let row em = Float.round (em *. 3.25)
 
 let same (a : Playlist.channel) (b : Playlist.channel) =
   String.equal a.address b.address && String.equal a.name b.name
-
-let star ~(center : Drawing.point) ~radius =
-  Drawing.polygon
-    (List.init 10 (fun i : Drawing.point ->
-         let angle = Float.of_int i *. Float.pi /. 5. in
-         let reach = if i land 1 = 0 then radius else radius *. 0.42 in
-         {
-           x = center.x +. (reach *. Float.sin angle);
-           y = center.y -. (reach *. Float.cos angle);
-         }))
 
 let gold : Drawing.color = Rgb (Color.rgb ~red:0xe8 ~green:0xa3 ~blue:0x17)
 
@@ -99,7 +90,15 @@ let draw_row ~em ~look ~logo ~size ~top (c : Playlist.channel) =
   let star_center : Drawing.point =
     { x = width -. margin -. (em *. 0.7); y = Float.round center }
   in
-  let star_path = star ~center:star_center ~radius:(em *. 0.62) in
+  let star : Drawing.rect =
+    let half = em *. 0.7 in
+    {
+      left = star_center.x -. half;
+      top = star_center.y -. half;
+      right = star_center.x +. half;
+      bottom = star_center.y +. half;
+    }
+  in
   let text_left = tile.right +. margin in
   let within = Float.max 0. (star_center.x -. (em *. 1.2) -. text_left) in
   let has_detail = not (String.equal look.detail "") in
@@ -125,9 +124,8 @@ let draw_row ~em ~look ~logo ~size ~top (c : Playlist.channel) =
            look.detail;
        ]
      else [])
-  @ (if look.favorite then [ Drawing.fill gold star_path ]
-     else if look.hovered || look.selected then
-       [ Drawing.stroke muted ~width:(Float.max 1. (em /. 12.)) star_path ]
+  @ (if look.favorite then [ Sign.draw Star_full gold star ]
+     else if look.hovered || look.selected then [ Sign.draw Star muted star ]
      else [])
   @ [
       Drawing.area frame (Row c);

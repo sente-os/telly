@@ -484,7 +484,9 @@ let make ~(player : player) ~download ~now:read_now ~zone ~mono_clock ~domains
         {
           Tools.value = ();
           tip = "Mute";
-          draw = (fun f -> Controls.speaker ~volume:(volume ()) f);
+          draw =
+            (fun f ->
+              [ Sign.draw (Sign.loudspeaker (volume ())) Controls.ink f ]);
         };
       ];
     ]
@@ -574,27 +576,20 @@ let make ~(player : player) ~download ~now:read_now ~zone ~mono_clock ~domains
     !focus_search ()
   in
   let groups_pane () =
-    <Row spacing=No_spacing>
-      <Frame width=(Exactly 17.5)>
-        <Sidebar
-          lines=(lines ())
-          selected=(same_place (R.get place))
-          on_select=(R.set set_place)
-        />
-      </Frame>
-      <Separator />
-    </Row>
+    <Sidebar
+      resizable=true
+      lines=(lines ())
+      selected=(same_place (R.get place))
+      on_select=(R.set set_place)
+    />
   in
   let channels_pane () =
-    let search =
-      <Search_field hint="Search" text=(R.get query) on_change=(R.set set_query)
-      />
-    in
+    let search = <Search text=(R.get query) on_change=(R.set set_query) /> in
     (focus_search := fun () -> View.focus search);
     <Row spacing=No_spacing>
       <Frame width=(Exactly 22.)>
         <Column spacing=No_spacing>
-          <Column margin=Small>search</Column>
+          <Column margin=Small><Frame width=Fill>search</Frame></Column>
           <Separator />
           <Show when_=(not (none ()))>
             (fun () ->
