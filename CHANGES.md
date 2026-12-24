@@ -1,6 +1,6 @@
 # Changes
 
-## 0.2.5 (2026-12-23)
+## 0.2.5 (2026-12-24)
 
 The list of groups can be dragged, and the search is as wide as the channels.
 
@@ -12,6 +12,8 @@ The list of groups can be dragged, and the search is as wide as the channels.
 - The search is the system's text field, with a magnifying glass in it, and as
   wide as the channels.
 - The star of a favorite and the loudspeaker are drawn as in the other apps.
+- Its description in Bento and HaikuDepot is the one on its page at
+  getsente.io.
 
 ## 0.2.4 (2026-12-22)
 
