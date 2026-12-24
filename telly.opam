@@ -9,9 +9,9 @@ bug-reports: "https://github.com/sente-os/telly/issues"
 depends: [
   "dune" {>= "3.19"}
   "ocaml" {>= "5.5"}
-  "guitype" {>= "0.9.0" & < "0.10.0"}
-  "guitype-web" {>= "0.9.0" & < "0.10.0"}
-  "ppx_guitype" {>= "0.9.0" & < "0.10.0"}
+  "guitype" {>= "0.9.1" & < "0.10.0"}
+  "guitype-web" {>= "0.9.1" & < "0.10.0"}
+  "ppx_guitype" {>= "0.9.1" & < "0.10.0"}
   "eio" {>= "1.5"}
   "eio_main" {>= "1.5"}
   "logs" {>= "0.7.0"}

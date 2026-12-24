@@ -1,8 +1,9 @@
 #!/bin/bash
 NAME=telly VERSION=0.2.5 REVISION=1
 SUMMARY="An IPTV player"
-DESCRIPTION="Watch live television from around the world. Browse channels by \
-country, see what is on in the guide, and add M3U playlists of your own."
+DESCRIPTION="Telly has some 2,000 free channels from more than 80 countries. \
+Pick a country and start watching, with nothing to sign up for, or add \
+playlists of your own."
 LICENSE="MIT" COPYRIGHT="2026 Sente"
 HOMEPAGE="https://github.com/sente-os/telly https://getsente.io"
 . "$(dirname "$0")/../lib.sh"
